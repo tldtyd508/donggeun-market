@@ -291,21 +291,31 @@ function generateListings() {
     }
   });
 
+  const prevIds = new Set((state.listings || []).map((l) => l.id));
+  const usedToday = new Set();
+  const pickFresh = (pool) => {
+    const fresh = pool.filter((x) => !usedToday.has(x.id) && !prevIds.has(x.id));
+    if (fresh.length > 0) return pick(fresh);
+    const noDup = pool.filter((x) => !usedToday.has(x.id));
+    return noDup.length > 0 ? pick(noDup) : pick(pool);
+  };
+
   for (let i = 0; i < count; i++) {
     let baseItem;
     if (i === 0 && missingParts.length > 0 && Math.random() < 0.55) {
-      baseItem = pick(missingParts);
+      baseItem = pickFresh(missingParts);
     } else if (i < 2 && affordablePool.length > 0) {
-      baseItem = pick(affordablePool);
+      baseItem = pickFresh(affordablePool);
     } else if (i === 2 && netWorth < 25000) {
       const jumpPool = normalItems.filter(
         (it) => it.baseValue >= Math.max(500, netWorth * 1.5) && it.baseValue <= Math.max(15000, netWorth * 8)
       );
-      baseItem = jumpPool.length > 0 ? pick(jumpPool) : pick(hoodItems);
+      baseItem = jumpPool.length > 0 ? pickFresh(jumpPool) : pickFresh(hoodItems);
     } else {
       const nearPool = hoodItems.filter((it) => it.baseValue <= Math.max(40000, netWorth * 6));
-      baseItem = nearPool.length > 0 && Math.random() < 0.78 ? pick(nearPool) : pick(hoodItems);
+      baseItem = nearPool.length > 0 && Math.random() < 0.78 ? pickFresh(nearPool) : pickFresh(hoodItems);
     }
+    usedToday.add(baseItem.id);
 
     const luckBonus = state.stats.luck * 0.02 + (hasContact('vvip_broker') ? 0.06 : 0);
     const roll = Math.random();
