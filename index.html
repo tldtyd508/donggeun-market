@@ -10,7 +10,7 @@
   <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=11" />
 </head>
 <body>
   <!-- 시작 화면 -->
@@ -166,23 +166,24 @@
 
     <!-- 메인 2컬럼 레이아웃 (좌: 80억분의 1 스타일 실시간 피드 / 우: 동근 액션 패널) -->
     <main class="workspace">
-      <!-- 왼쪽: 실시간 피드 & 내 연대기 (Recap) -->
+      <!-- 왼쪽: 내 연대기(기본) & 동근 알림함 -->
       <section id="pane-feed" class="feed-pane mobile-pane">
         <div class="pane-head">
           <div class="feed-mode-tabs">
-            <button class="feed-mode-btn active" data-fmode="feed">📰 실시간 피드</button>
-            <button class="feed-mode-btn" data-fmode="chronicle">📜 내 연대기</button>
+            <button class="feed-mode-btn active" data-fmode="chronicle">📜 내 연대기</button>
+            <button class="feed-mode-btn" data-fmode="feed">🔔 알림함 <span id="notif-badge" class="notif-badge hidden">0</span></button>
           </div>
           <div class="mini-stat-pills">
             <span title="안목">👁️ <strong id="pill-eye">1</strong></span>
             <span title="협상력">🗣️ <strong id="pill-nego">1</strong></span>
+            <span title="촬영·글빨">📸 <strong id="pill-copy">1</strong></span>
             <span title="운">🍀 <strong id="pill-luck">1</strong></span>
             <span id="pill-police-wrap" class="police-pill hidden" title="수사 중인 사기 신고">🚔 <strong id="pill-police">0</strong></span>
           </div>
         </div>
 
-        <div id="live-feed" class="live-feed"></div>
-        <div id="chronicle-view" class="live-feed hidden"></div>
+        <div id="chronicle-view" class="live-feed"></div>
+        <div id="live-feed" class="live-feed hidden"></div>
       </section>
 
       <!-- 오른쪽: 액션 패널 (매물 / 창고·조합 / 동네·단골·훈련) -->
@@ -251,6 +252,11 @@
                 <button class="btn btn-outline btn-xs btn-full" data-train="nego">화술 연습</button>
               </div>
               <div class="train-item">
+                <div class="train-top"><span>📸 촬영·글빨</span><strong id="train-copy-lv">Lv.1</strong></div>
+                <p>판매글 조회수·배짱가·입찰↑</p>
+                <button class="btn btn-outline btn-xs btn-full" data-train="copy">감성 사진·카피</button>
+              </div>
+              <div class="train-item">
                 <div class="train-top"><span>🍀 운</span><strong id="train-luck-lv">Lv.1</strong></div>
                 <p>급처 매물·진품·귀인 확률</p>
                 <button class="btn btn-outline btn-xs btn-full" data-train="luck">동네 산책</button>
@@ -287,8 +293,8 @@
         <span class="m-label">알바·생활</span>
       </button>
       <button class="m-nav-btn" data-mtab="feed">
-        <span class="m-icon">📰</span>
-        <span class="m-label">피드</span>
+        <span class="m-icon">📜</span>
+        <span class="m-label">연대기</span>
       </button>
       <button class="m-nav-btn" data-mtab="growth">
         <span class="m-icon">👥</span>
@@ -391,7 +397,7 @@
   <div id="toast-container" class="toast-container"></div>
   <div id="fx-banner" class="fx-banner hidden"></div>
 
-  <script src="data.js?v=10"></script>
-  <script src="game.js?v=10"></script>
+  <script src="data.js?v=11"></script>
+  <script src="game.js?v=11"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ let activeSlot = 1;
 let selectedStartMode = 'clip';
 let selectedMaxTurns = 30;
 let activeChat = null;
-let activeFeedMode = 'feed'; // 'feed' | 'chronicle'
+let activeFeedMode = 'chronicle'; // 'chronicle' | 'feed' (알림함)
 
 // 유틸리티
 const rand = (min, max) => Math.random() * (max - min) + min;
@@ -148,6 +148,9 @@ function pushFeed(text, type = 'normal', delta = null, isHighlight = false) {
     isHighlight,
   });
   if (state.feed.length > 100) state.feed.pop();
+  if (activeFeedMode !== 'feed') {
+    state.unreadNotifs = (state.unreadNotifs || 0) + 1;
+  }
 
   // 최고 자산 추적
   const nw = getNetWorth();
@@ -243,7 +246,8 @@ function createNewState(mode) {
     maxEnergy: 4,
     temp: 36.5,
     phaseId: 1,
-    stats: { eye: 1, nego: 1, luck: 1 },
+    stats: { eye: 1, nego: 1, copy: 1, luck: 1 },
+    unreadNotifs: 0,
     neighborhoodId: 'sillim',
     trend: MARKET_TRENDS[0],
     inventory: startInv,
@@ -694,18 +698,20 @@ function setTradeMethod(method) {
 function renderChatModal() {
   if (!activeChat) return;
 
-  // 🏷️ 판매가 직접 설정 단계!
+  // 🏷️ 판매글 작성 · 가격 & 사진/글빨 & 옵션 설정!
   if (activeChat.mode === 'sell_setup') {
     const it = activeChat.invItem;
     const est = getItemCurrentValue(it);
     const fastP = Math.max(100, roundPrice(est * 0.85));
     const fairP = Math.max(100, roundPrice(est * 1.05));
     const boldP = Math.max(200, roundPrice(est * 1.45));
+    const style = activeChat.postStyle || 'aesthetic';
+    const copyLv = state.stats.copy || 1;
 
     document.getElementById('chat-avatar').textContent = it.emoji;
-    document.getElementById('chat-partner-name').textContent = '판매글 작성 · 가격 설정';
-    document.getElementById('chat-partner-temp').textContent = `추정 ${formatWon(est)}`;
-    document.getElementById('chat-partner-sub').textContent = `${getCurrentNeighborhood().name} · 희망가를 직접 정하세요`;
+    document.getElementById('chat-partner-name').textContent = '판매글 작성 · 옵션 설정';
+    document.getElementById('chat-partner-temp').textContent = `📸 글빨 Lv.${copyLv}`;
+    document.getElementById('chat-partner-sub').textContent = `${getCurrentNeighborhood().name} · 잘 올릴수록 비싸게 팔려요`;
     document.getElementById('chat-affinity-bar').classList.add('hidden');
 
     document.getElementById('chat-item-strip').innerHTML = `
@@ -724,11 +730,33 @@ function renderChatModal() {
 
     const actions = document.getElementById('chat-actions');
     actions.innerHTML = `
-      <div class="quick-chip-label">🏷️ 추천 판매가 (낮게 올리면 입찰 폭주, 높게 올리면 큰손 도박!)</div>
+      <div class="quick-chip-label">📸 사진 · 판매글 스타일 (촬영·글빨 Lv.${copyLv} 보너스 적용)</div>
       <div class="method-selector">
-        <button class="method-btn" onclick="setSellAskInput(${fastP})">⚡ 급처가<span>${formatWon(fastP)} · 입찰↑</span></button>
-        <button class="method-btn" onclick="setSellAskInput(${fairP})">⚖️ 적정가<span>${formatWon(fairP)} · 안정</span></button>
-        <button class="method-btn" onclick="setSellAskInput(${boldP})">🔥 배짱가<span>${formatWon(boldP)} · 대박/노챗</span></button>
+        <button class="method-btn ${style === 'basic' ? 'active' : ''}" onclick="setSellStyle('basic')">
+          📱 대충 찍기<span>기본 · 무난</span>
+        </button>
+        <button class="method-btn ${style === 'aesthetic' ? 'active' : ''}" onclick="setSellStyle('aesthetic')">
+          📸 자연광 감성컷<span>배짱가·큰손↑</span>
+        </button>
+        <button class="method-btn ${style === 'viral' ? 'active' : ''}" onclick="setSellStyle('viral')">
+          🔥 썰 풀기 급처<span>조회수·입찰↑↑</span>
+        </button>
+      </div>
+      <div class="sell-options-row">
+        <label class="sell-check-label">
+          <input type="checkbox" id="chk-allow-nego" ${activeChat.allowNego ? 'checked' : ''} onchange="toggleSellOption('allowNego', this.checked)" />
+          가격 제안 받기
+        </label>
+        <label class="sell-check-label">
+          <input type="checkbox" id="chk-allow-barter" ${activeChat.allowBarter ? 'checked' : ''} onchange="toggleSellOption('allowBarter', this.checked)" />
+          물물교환 가능
+        </label>
+      </div>
+      <div class="quick-chip-label">🏷️ 희망 판매가 설정</div>
+      <div class="method-selector">
+        <button class="method-btn" onclick="setSellAskInput(${fastP})">⚡ 급처가<span>${formatWon(fastP)}</span></button>
+        <button class="method-btn" onclick="setSellAskInput(${fairP})">⚖️ 적정가<span>${formatWon(fairP)}</span></button>
+        <button class="method-btn" onclick="setSellAskInput(${boldP})">🔥 배짱가<span>${formatWon(boldP)}</span></button>
       </div>
       <form id="sell-price-form" class="chat-input-form">
         <input id="sell-ask-input" class="chat-input" type="number" min="100" step="100" value="${activeChat.askPrice}" placeholder="희망 판매가 입력 (원)" />
@@ -1559,37 +1587,73 @@ function setSellAskInput(price) {
   if (activeChat) activeChat.askPrice = price;
 }
 
+function setSellStyle(style) {
+  if (!activeChat) return;
+  activeChat.postStyle = style;
+  renderChatModal();
+}
+
+function toggleSellOption(key, checked) {
+  if (!activeChat) return;
+  activeChat[key] = checked;
+}
+
 function publishSellListing(askPrice) {
   const item = activeChat.invItem;
   const est = getItemCurrentValue(item);
   const ratio = askPrice / Math.max(100, est);
+  const copyLv = state.stats.copy || 1;
+  const style = activeChat.postStyle || 'aesthetic';
+  const allowNego = activeChat.allowNego !== false;
+  const allowBarter = activeChat.allowBarter !== false;
 
-  // 너무 터무니없이 비싸게 올리면 아무도 채팅 안 옴!
-  const noChatChance = ratio > 1.85 ? 0.78 : ratio > 1.5 ? 0.42 : ratio > 1.25 ? 0.15 : 0;
+  // 촬영·글빨 + 스타일 + 가격제안 여부에 따른 조회수/노챗 확률 계산!
+  const copyReduce = copyLv * 0.045 + (style === 'aesthetic' ? 0.08 : style === 'viral' ? 0.14 : 0);
+  const noNegoPenalty = allowNego ? 0 : 0.14;
+  const baseNoChat = ratio > 1.85 ? 0.8 : ratio > 1.5 ? 0.45 : ratio > 1.25 ? 0.18 : 0;
+  const noChatChance = clamp(baseNoChat + noNegoPenalty - copyReduce, 0, 0.88);
+
   if (Math.random() < noChatChance) {
     activeChat.askPrice = askPrice;
     activeChat.messages.push({
       who: 'system',
-      text: `👀 ${formatWon(askPrice)}에 올렸지만 조회수만 찍히고 채팅이 안 옵니다... 가격을 조금 낮춰서 다시 올려보세요!`,
+      text: `👀 ${formatWon(askPrice)}에 올렸지만 조회수만 찍히고 채팅이 안 옵니다... 가격을 낮추거나 [가격 제안 받기]를 켜보세요!`,
     });
     renderChatModal();
     return;
   }
 
-  const offer = createBuyerOffer(item, askPrice);
+  const opts = { style, allowNego, allowBarter };
+  const offer = createBuyerOffer(item, askPrice, opts);
+
+  // 잘 쓴 글로 입찰 전쟁이나 큰손이 붙으면 촬영·글빨 자연 성장!
+  if ((offer.isBiddingWar || offer.whaleHit) && Math.random() < 0.35) {
+    state.stats.copy = copyLv + 1;
+    showToast(`📸 기가 막힌 판매글! 촬영·글빨 Lv.${state.stats.copy} 상승!`, 'good');
+  }
+
+  const optTags = [
+    style === 'aesthetic' ? '📸 감성컷' : style === 'viral' ? '🔥 썰풀기' : '📱 기본샷',
+    allowNego ? '가격제안 O' : '에눌불가',
+    allowBarter ? '교환 O' : '현금만',
+  ].join(' · ');
+
   activeChat = {
     mode: 'sell',
     invItem: item,
     myAskPrice: askPrice,
+    sellOpts: opts,
     ...offer,
     countered: false,
     closed: false,
     messages: [
-      { who: 'system', text: `[${item.emoji} ${item.name}]을 ${formatWon(askPrice)}에 올렸습니다! 채팅이 왔어요!` },
+      { who: 'system', text: `[${item.emoji} ${item.name}] ${formatWon(askPrice)} 등록 완료 (${optTags})` },
       { who: 'other', text: offer.openingLine },
     ],
   };
+  saveState();
   renderChatModal();
+  renderAll();
 }
 
 function openSellChat(itemUid) {
@@ -1605,11 +1669,14 @@ function openSellChat(itemUid) {
     mode: 'sell_setup',
     invItem: item,
     askPrice: Math.max(100, roundPrice(est * 1.05)),
+    postStyle: 'aesthetic',
+    allowNego: true,
+    allowBarter: true,
     closed: false,
     messages: [
       {
         who: 'system',
-        text: `[${item.emoji} ${item.name}]의 판매 가격을 직접 설정하고 동근마켓에 올려보세요!`,
+        text: `[${item.emoji} ${item.name}] 판매글을 꾸미고 가격·교환 옵션을 설정해 올려보세요!`,
       },
     ],
   };
@@ -1716,24 +1783,30 @@ function doCommunityAction(actionId) {
   renderAll();
 }
 
-function createBuyerOffer(item, myAskPrice = null) {
+function createBuyerOffer(item, myAskPrice = null, opts = {}) {
   const buyer = pick(PERSONAS);
   const buyerTemp = Number(rand(buyer.tempRange[0], buyer.tempRange[1]).toFixed(1));
   const hood = getCurrentNeighborhood();
   const baseVal = getItemCurrentValue(item);
   const ask = myAskPrice || Math.max(100, roundPrice(baseVal * 1.05));
   const askRatio = ask / Math.max(100, baseVal);
+  const copyLv = state.stats.copy || 1;
+  const style = opts.style || 'aesthetic';
+  const allowNego = opts.allowNego !== false;
+  const allowBarter = opts.allowBarter !== false;
 
-  // 급처가로 올리면 입찰 전쟁 확률 2배 폭증!!
-  const bidBoost = askRatio <= 0.92 ? 0.32 : askRatio <= 1.1 ? 0.08 : -0.15;
-  const bidChance = clamp(0.28 + bidBoost + state.stats.luck * 0.02, 0.1, 0.72);
+  // 급처가 + 썰풀기 스타일 + 촬영·글빨 → 입찰 전쟁 확률 대폭 상승!!
+  const styleBidBoost = style === 'viral' ? 0.18 : style === 'aesthetic' ? 0.06 : 0;
+  const bidBoost = askRatio <= 0.92 ? 0.3 : askRatio <= 1.1 ? 0.08 : -0.14;
+  const bidChance = clamp(0.24 + bidBoost + styleBidBoost + copyLv * 0.025 + state.stats.luck * 0.02, 0.08, 0.78);
   if (Math.random() < bidChance) {
-    const startBid = Math.max(ask, roundPrice(baseVal * hood.richBonus * rand(1.32, 1.68)));
+    const startBid = Math.max(ask, roundPrice(baseVal * hood.richBonus * (1 + copyLv * 0.03) * rand(1.32, 1.68)));
     return {
       buyer: { name: '🔥 동근 채팅방 (99+명 경쟁 중)', avatar: '🔥', tempRange: [45, 70] },
       buyerTemp: 55.5,
       offerType: 'cash',
       isBiddingWar: true,
+      whaleHit: false,
       bidRound: 0,
       bidBusted: false,
       swapTemplate: null,
@@ -1743,7 +1816,8 @@ function createBuyerOffer(item, myAskPrice = null) {
     };
   }
 
-  const wantsBarter = Math.random() < (baseVal <= 5000 ? 0.42 : 0.24);
+  // 물물교환 가능 옵션을 켠 경우에만 역제안 등장!
+  const wantsBarter = allowBarter && Math.random() < (baseVal <= 5000 ? 0.44 : 0.26);
   if (wantsBarter) {
     const candidates = ITEMS_DB.filter(
       (x) => !x.craftedOnly && x.id !== item.id && x.baseValue >= Math.max(200, baseVal * 1.2) && x.baseValue <= Math.max(6000, baseVal * 4.5)
@@ -1755,29 +1829,35 @@ function createBuyerOffer(item, myAskPrice = null) {
         buyerTemp,
         offerType: 'barter',
         isBiddingWar: false,
+        whaleHit: false,
         swapTemplate,
         cashOffer: 0,
         offerSummary: `🔄 [${swapTemplate.emoji} ${swapTemplate.name}]과 맞교환`,
-        openingLine: `안녕하세요! 현금은 애매한데 집에 안 쓰는 [${swapTemplate.emoji} ${swapTemplate.name}]이랑 물물교환 어떠세요?`,
+        openingLine: `안녕하세요! 물물교환 가능 보고 연락드려요~ [${swapTemplate.emoji} ${swapTemplate.name}]이랑 교환 어떠세요?`,
       };
     }
   }
 
-  // 배짱가(1.2배+)로 올렸을 때: 운 좋으면 큰손이 부른 값 그대로 쿨거래! 아니면 네고 시도!
+  // 자연광 감성컷 + 글빨 스탯 → 배짱가 큰손 쿨거래 확률 ↑↑
   const vvipBonus = hasContact('vvip_broker') ? 1.12 : 1.0;
-  const whaleHit = askRatio >= 1.2 && Math.random() < clamp(0.3 + state.stats.luck * 0.03 + state.stats.nego * 0.02, 0.25, 0.62);
+  const aestheticBoost = style === 'aesthetic' ? 0.14 : 0;
+  const whaleChance = clamp(0.26 + aestheticBoost + copyLv * 0.04 + state.stats.luck * 0.025, 0.25, 0.72);
+  const whaleHit = !allowNego || (askRatio >= 1.15 && Math.random() < whaleChance);
+
   let cashOffer;
   let openingLine;
   if (whaleHit) {
     cashOffer = roundPrice(ask * vvipBonus);
-    openingLine = `오 딱 찾던 매물이네요! ${formatWon(cashOffer)} 그대로 쿨거래할게요! 계좌 주세요 😎`;
+    openingLine = !allowNego
+      ? `에눌 불가 확인했습니다! 사진 너무 깔끔하네요. ${formatWon(cashOffer)} 바로 입금할게요!`
+      : `사진 보고 반했네요! ${formatWon(cashOffer)} 그대로 쿨거래할게요! 계좌 주세요 😎`;
   } else {
-    const statBonus = 1 + state.stats.nego * 0.025;
+    const statBonus = 1 + state.stats.nego * 0.025 + copyLv * 0.02;
     const moodMult = buyer.id === 'stingy' ? rand(0.76, 0.9) : rand(0.86, 1.04);
     cashOffer = Math.max(100, roundPrice(Math.min(ask, baseVal * hood.richBonus * 1.25) * vvipBonus * statBonus * moodMult));
     openingLine =
       cashOffer < ask
-        ? `안녕하세요! 글 보고 연락드렸어요. 혹시 ${formatWon(cashOffer)}에 네고 가능할까요? 바로 갈게요!`
+        ? `안녕하세요! 가격 제안 받기 보고 연락드렸어요. 혹시 ${formatWon(cashOffer)} 가능할까요? 바로 갈게요!`
         : `안녕하세요! 올리신 ${formatWon(cashOffer)}에 바로 구매하고 싶습니다.`;
   }
 
@@ -1786,6 +1866,7 @@ function createBuyerOffer(item, myAskPrice = null) {
     buyerTemp,
     offerType: 'cash',
     isBiddingWar: false,
+    whaleHit,
     swapTemplate: null,
     cashOffer,
     offerSummary: `💵 현금 ${formatWon(cashOffer)}`,
@@ -1869,7 +1950,7 @@ function counterSellOffer() {
 
 function nextBuyerOffer() {
   if (!consumeEnergy(1)) return;
-  const offer = createBuyerOffer(activeChat.invItem, activeChat.myAskPrice);
+  const offer = createBuyerOffer(activeChat.invItem, activeChat.myAskPrice, activeChat.sellOpts || {});
   Object.assign(activeChat, offer, {
     countered: false,
     messages: [
@@ -2315,8 +2396,8 @@ function recoverMannerTemp() {
 
 function trainStat(statKey) {
   if (!consumeEnergy(1)) return;
-  state.stats[statKey] += 1;
-  const names = { eye: '👁️ 안목', nego: '🗣️ 협상력', luck: '🍀 운' };
+  state.stats[statKey] = (state.stats[statKey] || 1) + 1;
+  const names = { eye: '👁️ 안목', nego: '🗣️ 협상력', copy: '📸 촬영·글빨', luck: '🍀 운' };
   pushFeed(`📚 훈련 완료! ${names[statKey]} Lv.${state.stats[statKey]} 달성`, 'event');
   showToast(`${names[statKey]} Lv.${state.stats[statKey]}!`, 'good');
   saveState();
@@ -2425,13 +2506,21 @@ function renderAll() {
   document.getElementById('coach-text').textContent = getCoachTip();
   document.getElementById('suspend-banner').classList.toggle('hidden', !isSuspended());
 
-  // 스탯 & 경찰서
+  // 스탯 & 경찰서 & 알림 뱃지
+  const copyLv = state.stats.copy || 1;
   document.getElementById('pill-eye').textContent = state.stats.eye;
   document.getElementById('pill-nego').textContent = state.stats.nego;
+  document.getElementById('pill-copy').textContent = copyLv;
   document.getElementById('pill-luck').textContent = state.stats.luck;
   document.getElementById('train-eye-lv').textContent = `Lv.${state.stats.eye}`;
   document.getElementById('train-nego-lv').textContent = `Lv.${state.stats.nego}`;
+  document.getElementById('train-copy-lv').textContent = `Lv.${copyLv}`;
   document.getElementById('train-luck-lv').textContent = `Lv.${state.stats.luck}`;
+
+  const notifBadge = document.getElementById('notif-badge');
+  const unread = state.unreadNotifs || 0;
+  notifBadge.textContent = unread > 99 ? '99+' : unread;
+  notifBadge.classList.toggle('hidden', unread === 0 || activeFeedMode === 'feed');
 
   const policeWrap = document.getElementById('pill-police-wrap');
   policeWrap.classList.toggle('hidden', state.policeCases.length === 0);
@@ -2568,34 +2657,38 @@ function copySummaryToClipboard() {
   }
 }
 
+// 🔔 동근 알림함 렌더링
 function renderLiveFeed() {
   const el = document.getElementById('live-feed');
-  let lastTurnLabel = null;
-  const parts = [];
+  if (state.feed.length === 0) {
+    el.innerHTML = `<div class="empty-state">새로운 알림이 없습니다 🔔</div>`;
+    return;
+  }
 
-  state.feed.forEach((f) => {
-    if (f.dayLabel !== lastTurnLabel) {
-      parts.push(`<div class="turn-divider">${f.dayLabel}</div>`);
-      lastTurnLabel = f.dayLabel;
-    }
-    let deltaHtml = '';
-    if (f.delta !== null && f.delta !== 0) {
-      const cls = f.delta > 0 ? 'pos' : 'neg';
-      const sign = f.delta > 0 ? '+' : '';
-      deltaHtml = `<span class="feed-delta ${cls}">${sign}${formatWon(f.delta)}</span>`;
-    }
-    parts.push(`
-      <div class="feed-card ${f.type} ${f.isHighlight ? 'highlight' : ''}">
-        <div class="feed-top">
-          <span class="feed-day">${f.isHighlight ? '★ 주요 사건' : f.dayLabel}</span>
-          ${deltaHtml}
+  const iconByType = { good: '💰', bad: '🚨', event: '🔔', craft: '🧩', normal: '🧡' };
+  el.innerHTML = state.feed
+    .map((f, idx) => {
+      let deltaHtml = '';
+      if (f.delta !== null && f.delta !== 0) {
+        const cls = f.delta > 0 ? 'pos' : 'neg';
+        const sign = f.delta > 0 ? '+' : '';
+        deltaHtml = `<span class="feed-delta ${cls}">${sign}${formatWon(f.delta)}</span>`;
+      }
+      const isUnread = idx < (state.unreadNotifs || 0);
+      return `
+      <div class="notif-item ${isUnread ? 'unread' : ''}">
+        <div class="notif-icon">${iconByType[f.type] || '🔔'}</div>
+        <div class="notif-body">
+          <div class="notif-meta">
+            <span>${f.dayLabel}</span>
+            ${deltaHtml}
+          </div>
+          <div class="feed-msg">${f.text}</div>
         </div>
-        <div class="feed-msg">${f.text}</div>
       </div>
-    `);
-  });
-
-  el.innerHTML = parts.join('');
+    `;
+    })
+    .join('');
 }
 
 // 📜 내 연대기 (Recap) 렌더링
@@ -2646,6 +2739,11 @@ function switchFeedMode(mode) {
   document.querySelectorAll('.feed-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.fmode === mode));
   document.getElementById('live-feed').classList.toggle('hidden', mode !== 'feed');
   document.getElementById('chronicle-view').classList.toggle('hidden', mode !== 'chronicle');
+  if (mode === 'feed' && state) {
+    state.unreadNotifs = 0;
+    document.getElementById('notif-badge').classList.add('hidden');
+    saveState();
+  }
 }
 
 function renderMarketList() {
