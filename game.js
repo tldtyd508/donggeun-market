@@ -11,7 +11,7 @@ let activeSlot = 1;
 let selectedStartMode = 'clip';
 let selectedMaxTurns = 30;
 let activeChat = null;
-let activeFeedMode = 'chronicle'; // 'chronicle' | 'feed' (알림함)
+let activeView = 'home'; // 'home' | 'life' | 'chat' | 'inventory' | 'my'
 
 // 유틸리티
 const rand = (min, max) => Math.random() * (max - min) + min;
@@ -156,7 +156,7 @@ function pushFeed(text, type = 'normal', delta = null, isHighlight = false) {
     isHighlight,
   });
   if (state.feed.length > 100) state.feed.pop();
-  if (activeFeedMode !== 'feed') {
+  if (activeView !== 'chat') {
     state.unreadNotifs = (state.unreadNotifs || 0) + 1;
   }
 
@@ -277,6 +277,7 @@ function createNewState(mode) {
     bestItemVal: mode === 'clip' ? 100 : 1000,
     claimedQuests: [],
     doneToday: [],
+    chatHistory: [],
     midEventTurn: 0,
     netWorthHistory: [mode === 'clip' ? 100 : 1000],
     chronicle: [
@@ -1032,12 +1033,99 @@ function renderChatModal() {
 
 function closeChatModal() {
   const ctx = activeChat && activeChat.closed ? activeChat.completedContext : null;
+
+  // 💬 거래 채팅방 기록 저장 (채팅 탭에 실제 당근 채팅 목록처럼 쌓임!)
+  if (activeChat && (activeChat.mode === 'buy' || activeChat.mode === 'sell') && activeChat.messages.length >= 2) {
+    if (!state.chatHistory) state.chatHistory = [];
+    const isBuy = activeChat.mode === 'buy';
+    const partner = isBuy ? activeChat.listing.persona : activeChat.buyer;
+    const item = isBuy ? activeChat.listing : activeChat.invItem;
+    const lastMsg = activeChat.messages[activeChat.messages.length - 1]?.text || '';
+    const { year, season } = getSeasonInfo(state.day);
+    state.chatHistory.unshift({
+      id: uid(),
+      turnLabel: `Turn ${state.day} · ${year}년차 ${season.icon}${season.name}`,
+      partnerName: partner.name,
+      partnerAvatar: partner.avatar,
+      partnerTemp: isBuy ? activeChat.listing.sellerTemp : activeChat.buyerTemp,
+      itemEmoji: item.emoji,
+      itemName: item.name,
+      statusTag: activeChat.closed ? (isBuy ? '구매/종료' : '판매 완료') : '대화 중',
+      lastMsg,
+      messages: [...activeChat.messages],
+    });
+    if (state.chatHistory.length > 25) state.chatHistory.pop();
+    saveState();
+  }
+
   activeChat = null;
   document.getElementById('chat-modal').classList.add('hidden');
   renderAll();
   if (ctx) {
     maybeTriggerMidTurnEvent(ctx);
   }
+}
+
+// 📌 공식 [동근알림] 채팅방 열기 (연대기 + 공식 알림을 카톡/당근 알림방처럼!)
+function openOfficialAlertRoom() {
+  if (!state) return;
+  state.unreadNotifs = 0;
+  saveState();
+
+  const msgs = [...state.feed].reverse().map((f) => ({
+    who: f.isHighlight ? 'system' : 'other',
+    text: `[${f.dayLabel}] ${f.text}${f.delta ? ` (${f.delta > 0 ? '+' : ''}${formatWon(f.delta)})` : ''}`,
+  }));
+
+  activeChat = {
+    mode: 'replay',
+    title: '동근알림 (공식 연대기)',
+    avatar: '🧡',
+    temp: '공식',
+    sub: `최고 자산 ${formatWon(Math.max(getNetWorth(), state.peakNetWorth || 0))} · 도감 ${state.discoveredIds.length}/${ITEMS_DB.length}`,
+    stripText: `📜 나의 동근 연대기 · 총 ${state.tradesCount}회 거래 · 물물교환 ${state.bartersCount}회`,
+    messages: msgs.length > 0 ? msgs : [{ who: 'other', text: '아직 도착한 동근알림이 없습니다.' }],
+    closed: true,
+  };
+  renderReplayModal();
+  renderAll();
+}
+
+// 💬 과거 거래 채팅방 다시보기
+function openPastChatRoom(roomId) {
+  const room = (state.chatHistory || []).find((r) => r.id === roomId);
+  if (!room) return;
+  activeChat = {
+    mode: 'replay',
+    title: room.partnerName,
+    avatar: room.partnerAvatar,
+    temp: `${room.partnerTemp}°C`,
+    sub: `${room.turnLabel} · ${room.statusTag}`,
+    stripText: `${room.itemEmoji} ${room.itemName}`,
+    messages: room.messages,
+    closed: true,
+  };
+  renderReplayModal();
+}
+
+function renderReplayModal() {
+  document.getElementById('chat-avatar').textContent = activeChat.avatar;
+  document.getElementById('chat-partner-name').textContent = activeChat.title;
+  document.getElementById('chat-partner-temp').textContent = activeChat.temp;
+  document.getElementById('chat-partner-sub').textContent = activeChat.sub;
+  document.getElementById('chat-affinity-bar').classList.add('hidden');
+  document.getElementById('chat-item-strip').innerHTML = `<strong>${activeChat.stripText}</strong>`;
+
+  const msgBox = document.getElementById('chat-messages');
+  msgBox.innerHTML = activeChat.messages
+    .map((m) => `<div class="bubble-row ${m.who}"><div class="bubble">${m.text}</div></div>`)
+    .join('');
+  msgBox.scrollTop = msgBox.scrollHeight;
+
+  document.getElementById('chat-actions').innerHTML =
+    `<button class="btn btn-secondary btn-full" id="btn-chat-done">채팅 목록으로 돌아가기</button>`;
+  document.getElementById('btn-chat-done').onclick = closeChatModal;
+  document.getElementById('chat-modal').classList.remove('hidden');
 }
 
 // 💘 미연시 스타일 채팅 선택지 처리
@@ -2559,78 +2647,77 @@ function renderAll() {
   const invTotal = state.inventory.reduce((s, it) => s + getItemCurrentValue(it), 0);
   const mult = nw / state.startBase;
   const phase = getCurrentPhase(nw);
-  const { year, season, seasonDay } = getSeasonInfo(state.day);
+  const { year, season } = getSeasonInfo(state.day);
+  const peak = Math.max(nw, state.peakNetWorth || nw);
 
-  // 헤더
+  // 상단 2줄 헤더
   document.getElementById('hdr-turn').textContent =
     state.maxTurns && !state.extended ? `Turn ${state.day} / ${state.maxTurns}` : `Turn ${state.day}`;
   document.getElementById('hdr-hood-badge').textContent = hood.badge;
   document.getElementById('hdr-hood-name').textContent = hood.name;
-  document.getElementById('hdr-date').textContent = `${year}년차 ${season.icon}${season.name}`;
   document.getElementById('hdr-energy').textContent = `${state.energy}/${state.maxEnergy}`;
   document.getElementById('hdr-temp').textContent = `${state.temp.toFixed(1)}°C`;
   document.getElementById('hdr-temp-face').textContent = getTempFace(state.temp);
   document.getElementById('hdr-temp-pill').classList.toggle('danger', isSuspended());
 
-  // HUD 스트립
-  document.getElementById('hud-phase').textContent = phase.name;
-  document.getElementById('hud-job').textContent = state.job === '전업 동근러' ? '🧡 전업 동근러' : '🏢 직장인';
-  document.getElementById('hud-mult').textContent = `×${mult >= 100 ? Math.round(mult).toLocaleString() : mult.toFixed(1)}`;
   document.getElementById('stat-networth').textContent = formatWon(nw);
+  document.getElementById('hud-mult').textContent = `×${mult >= 100 ? Math.round(mult).toLocaleString() : mult.toFixed(1)}`;
   document.getElementById('stat-cash').textContent = formatWon(state.cash);
   document.getElementById('stat-inv-val').textContent = formatWon(invTotal);
-  document.getElementById('stat-inv-count').textContent = state.inventory.length;
   document.getElementById('inv-count-head').textContent = state.inventory.length;
-
-  document.getElementById('trend-badge').textContent = state.trend.badge;
-  document.getElementById('trend-title').textContent = state.trend.title;
-  document.getElementById('trend-desc').textContent = state.trend.desc;
-  document.getElementById('season-hint').textContent = `${season.icon} ${season.name}: ${season.desc}`;
-
-  // 최신 1줄 티커 & 수익 코치 & 이용제한 배너
-  if (state.feed.length > 0) {
-    document.getElementById('ticker-text').textContent = state.feed[0].text;
-  }
-  document.getElementById('coach-text').textContent = getCoachTip();
   document.getElementById('suspend-banner').classList.toggle('hidden', !isSuspended());
 
-  // 스탯 & 경찰서 & 알림 뱃지
+  // 홈 시세 배너
+  document.getElementById('trend-badge').textContent = state.trend.badge;
+  document.getElementById('trend-title').textContent = state.trend.title;
+  document.getElementById('season-hint').textContent = `${year}년차 ${season.icon}${season.name} · ${season.desc}`;
+
+  // 나의 동근 프로필 & KPI
+  document.getElementById('hud-phase').textContent = phase.name;
+  document.getElementById('hud-job').textContent = state.job === '전업 동근러' ? '🧡 전업 동근러' : '🏢 직장인';
+  document.getElementById('my-date-label').textContent = `${year}년차 ${season.icon}${season.name} · ${hood.name}`;
+  document.getElementById('my-peak-label').textContent = `최고 ${formatWon(peak)}`;
+  document.getElementById('kpi-best-profit').textContent = `+${formatWon(state.bestProfit || 0)}`;
+  document.getElementById('kpi-trades').textContent = `${state.tradesCount}회`;
+  document.getElementById('kpi-barters').textContent = `${state.bartersCount}회`;
+  document.getElementById('kpi-collection').textContent = `${state.discoveredIds.length} / ${ITEMS_DB.length}`;
+
+  // 스탯 & 경찰서
   const copyLv = state.stats.copy || 1;
-  document.getElementById('pill-eye').textContent = state.stats.eye;
-  document.getElementById('pill-nego').textContent = state.stats.nego;
-  document.getElementById('pill-copy').textContent = copyLv;
-  document.getElementById('pill-luck').textContent = state.stats.luck;
   document.getElementById('train-eye-lv').textContent = `Lv.${state.stats.eye}`;
   document.getElementById('train-nego-lv').textContent = `Lv.${state.stats.nego}`;
   document.getElementById('train-copy-lv').textContent = `Lv.${copyLv}`;
   document.getElementById('train-luck-lv').textContent = `Lv.${state.stats.luck}`;
 
-  const notifBadge = document.getElementById('notif-badge');
-  const unread = state.unreadNotifs || 0;
-  notifBadge.textContent = unread > 99 ? '99+' : unread;
-  notifBadge.classList.toggle('hidden', unread === 0 || activeFeedMode === 'feed');
-
   const policeWrap = document.getElementById('pill-police-wrap');
   policeWrap.classList.toggle('hidden', state.policeCases.length === 0);
   document.getElementById('pill-police').textContent = state.policeCases.length;
 
-  // 뱃지
-  const availCount = state.listings.filter((l) => !l.sold && !l.blocked).length;
-  document.getElementById('badge-market').textContent = availCount;
-  document.getElementById('badge-inv').textContent = state.inventory.length;
-  document.getElementById('m-badge-inv').textContent = state.inventory.length;
+  // 하단 5탭 뱃지
+  const unread = state.unreadNotifs || 0;
+  const chatBadge = document.getElementById('badge-chat');
+  chatBadge.textContent = unread > 99 ? '99+' : unread;
+  chatBadge.classList.toggle('hidden', unread === 0 || activeView === 'chat');
+
+  const invBadge = document.getElementById('badge-inv');
+  invBadge.textContent = state.inventory.length;
+  invBadge.classList.toggle('hidden', state.inventory.length === 0);
+
+  const hasReadyQuest = QUESTS_DB.filter((q) => !(state.claimedQuests || []).includes(q.id))
+    .slice(0, 2)
+    .some((q) => q.progress(state, nw) >= q.goal);
+  document.getElementById('badge-quest-dot').classList.toggle('hidden', !hasReadyQuest);
 
   renderSparkline();
   renderQuests();
-  renderLiveFeed();
-  renderChronicle();
+  renderChatRoomList();
   renderMarketList();
   renderInventoryAndCrafts();
   renderAlbaAndCommunity();
   renderContactsAndHoods();
 }
 
-// 📈 실시간 자산 추이 스파크라인 SVG 렌더링
+// 📈 실시간 자산 추이 스파크라인 SVG 렌더링 (나의 동근 탭)
 function renderSparkline() {
   const svg = document.getElementById('sparkline-svg');
   if (!svg || !state) return;
@@ -2638,9 +2725,9 @@ function renderSparkline() {
   const minVal = Math.min(...hist);
   const maxVal = Math.max(...hist);
   const range = Math.max(1, maxVal - minVal);
-  const w = 140;
-  const h = 42;
-  const pad = 4;
+  const w = 320;
+  const h = 68;
+  const pad = 6;
 
   const pts = hist.map((v, idx) => {
     const x = hist.length === 1 ? w / 2 : (idx / (hist.length - 1)) * (w - pad * 2) + pad;
@@ -2659,8 +2746,8 @@ function renderSparkline() {
       </linearGradient>
     </defs>
     <polygon points="${areaPts}" fill="url(#sparkGrad)" />
-    <polyline points="${pts.join(' ')}" fill="none" stroke="#ff6f0f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-    <circle cx="${lastPt[0]}" cy="${lastPt[1]}" r="3" fill="#ff922b" />
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#ff6f0f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="${lastPt[0]}" cy="${lastPt[1]}" r="4" fill="#ff922b" />
   `;
 }
 
@@ -2745,93 +2832,64 @@ function copySummaryToClipboard() {
   }
 }
 
-// 🔔 동근 알림함 렌더링
-function renderLiveFeed() {
-  const el = document.getElementById('live-feed');
-  if (state.feed.length === 0) {
-    el.innerHTML = `<div class="empty-state">새로운 알림이 없습니다 🔔</div>`;
-    return;
-  }
-
-  const iconByType = { good: '💰', bad: '🚨', event: '🔔', craft: '🧩', normal: '🧡' };
-  el.innerHTML = state.feed
-    .map((f, idx) => {
-      let deltaHtml = '';
-      if (f.delta !== null && f.delta !== 0) {
-        const cls = f.delta > 0 ? 'pos' : 'neg';
-        const sign = f.delta > 0 ? '+' : '';
-        deltaHtml = `<span class="feed-delta ${cls}">${sign}${formatWon(f.delta)}</span>`;
-      }
-      const isUnread = idx < (state.unreadNotifs || 0);
-      return `
-      <div class="notif-item ${isUnread ? 'unread' : ''}">
-        <div class="notif-icon">${iconByType[f.type] || '🔔'}</div>
-        <div class="notif-body">
-          <div class="notif-meta">
-            <span>${f.dayLabel}</span>
-            ${deltaHtml}
-          </div>
-          <div class="feed-msg">${f.text}</div>
-        </div>
-      </div>
-    `;
-    })
-    .join('');
-}
-
-// 📜 내 연대기 (Recap) 렌더링
-function renderChronicle() {
-  const el = document.getElementById('chronicle-view');
+// 💬 채팅 탭 렌더링 (📌 동근알림 연대기 공식방 + 거래 채팅방 목록!)
+function renderChatRoomList() {
+  const el = document.getElementById('chat-room-list');
   if (!el || !state) return;
-  const nw = getNetWorth();
-  const peak = Math.max(nw, state.peakNetWorth || nw);
-  const items = state.chronicle || [];
 
-  const summaryHtml = `
-    <div class="chronicle-summary-box">
-      <div class="chronicle-summary-title">📜 나의 동근 연대기 RECAP (슬롯 ${activeSlot})</div>
-      <div class="chronicle-kpis">
-        <div class="c-kpi"><span>최고 달성 자산</span><strong>${formatWon(peak)}</strong></div>
-        <div class="c-kpi"><span>역대 최고 단일 수익</span><strong>+${formatWon(state.bestProfit || 0)}</strong></div>
-        <div class="c-kpi"><span>최고가 거래 아이템</span><strong>${state.bestItemName || '📎 빨간 클립'}</strong></div>
-        <div class="c-kpi"><span>수집 도감</span><strong>${state.discoveredIds.length} / ${ITEMS_DB.length}종</strong></div>
+  const latestFeed = state.feed && state.feed.length > 0 ? state.feed[0] : null;
+  const unread = state.unreadNotifs || 0;
+
+  const pinnedRoom = `
+    <div class="chat-room-row pinned" onclick="openOfficialAlertRoom()">
+      <div class="cr-avatar">🧡</div>
+      <div class="cr-body">
+        <div class="cr-top">
+          <div class="cr-name">
+            📌 동근알림 <span class="trait-chip hot">공식 연대기</span>
+            ${unread > 0 ? `<span class="cr-unread">${unread}</span>` : ''}
+          </div>
+          <span class="cr-time">${latestFeed ? latestFeed.dayLabel : 'Turn 1'}</span>
+        </div>
+        <div class="cr-msg">${latestFeed ? latestFeed.text : '동근마켓 공식 알림과 내 연대기가 여기에 쌓입니다.'}</div>
       </div>
+      <div class="cr-thumb">📜</div>
     </div>
   `;
 
-  const timelineHtml =
-    items.length === 0
-      ? `<div class="empty-state">아직 기록된 주요 사건이 없습니다. 거래나 알바로 첫 연대기를 써 내려가 보세요!</div>`
-      : `<div class="chronicle-timeline">` +
-        items
+  const history = state.chatHistory || [];
+  const pastRooms =
+    history.length === 0
+      ? `<div class="empty-state" style="margin-top:8px;">아직 이웃과 나눈 거래 채팅방이 없어요.<br/>홈에서 매물을 눌러 첫 채팅을 시작해 보세요!</div>`
+      : history
           .map(
-            (c) => `
-          <div class="chronicle-item ${c.type}">
-            <div class="chronicle-head">
-              <span>${c.label}</span>
-              <span class="chronicle-nw">자산 ${formatWon(c.netWorth)}</span>
+            (r) => `
+          <div class="chat-room-row" onclick="openPastChatRoom('${r.id}')">
+            <div class="cr-avatar">${r.partnerAvatar}</div>
+            <div class="cr-body">
+              <div class="cr-top">
+                <div class="cr-name">${r.partnerName} <span class="trait-chip">${r.statusTag}</span></div>
+                <span class="cr-time">${r.turnLabel}</span>
+              </div>
+              <div class="cr-msg">${r.lastMsg}</div>
             </div>
-            <div style="font-weight:800;margin-bottom:2px;">${c.title}</div>
-            <div style="color:var(--text-sub);">${c.detail}</div>
+            <div class="cr-thumb" title="${r.itemName}">${r.itemEmoji}</div>
           </div>
         `
           )
-          .join('') +
-        `</div>`;
+          .join('');
 
-  el.innerHTML = summaryHtml + timelineHtml;
+  el.innerHTML = pinnedRoom + pastRooms;
 }
 
-function switchFeedMode(mode) {
-  activeFeedMode = mode;
-  document.querySelectorAll('.feed-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.fmode === mode));
-  document.getElementById('live-feed').classList.toggle('hidden', mode !== 'feed');
-  document.getElementById('chronicle-view').classList.toggle('hidden', mode !== 'chronicle');
-  if (mode === 'feed' && state) {
-    state.unreadNotifs = 0;
-    document.getElementById('notif-badge').classList.add('hidden');
-    saveState();
+function switchView(viewName) {
+  activeView = viewName;
+  document.querySelectorAll('.bnav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === viewName));
+  document.querySelectorAll('.app-view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+  if (viewName === 'chat' && state) {
+    document.getElementById('badge-chat').classList.add('hidden');
   }
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function renderMarketList() {
@@ -3045,27 +3103,7 @@ function renderContactsAndHoods() {
   }).join('');
 }
 
-// 탭 전환 (데스크탑 & 모바일 통합)
-function switchDesktopTab(tabName) {
-  document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
-  document.querySelectorAll('.m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.mtab === tabName));
-  document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tabName}`));
-}
-
-function switchMobileTab(mTab) {
-  document.querySelectorAll('.m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.mtab === mTab));
-  const feedPane = document.getElementById('pane-feed');
-  const actionPane = document.querySelector('.action-pane');
-
-  if (mTab === 'feed') {
-    feedPane.classList.add('mobile-active');
-    actionPane.classList.add('mobile-hidden');
-  } else {
-    feedPane.classList.remove('mobile-active');
-    actionPane.classList.remove('mobile-hidden');
-    switchDesktopTab(mTab);
-  }
-}
+// 멀티 세이브 슬롯 관리
 
 function renderSaveSlots() {
   const container = document.getElementById('save-slots-list');
@@ -3188,20 +3226,12 @@ function init() {
 
   document.getElementById('btn-to-lobby').addEventListener('click', returnToLobby);
 
-  document.querySelectorAll('.feed-mode-btn').forEach((btn) => {
-    btn.addEventListener('click', () => switchFeedMode(btn.dataset.fmode));
-  });
-
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => switchDesktopTab(btn.dataset.tab));
-  });
-  document.querySelectorAll('.m-nav-btn').forEach((btn) => {
-    btn.addEventListener('click', () => switchMobileTab(btn.dataset.mtab));
+  document.querySelectorAll('.bnav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
   document.getElementById('btn-neighborhood').addEventListener('click', () => {
-    switchMobileTab('growth');
-    switchDesktopTab('growth');
+    switchView('my');
   });
 
   document.getElementById('btn-refresh-market').addEventListener('click', () => {
