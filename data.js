@@ -1,4 +1,4 @@
-// 나의 당근일지 — 단계 진화형 당근 경영·미연시 채팅 시뮬레이션 데이터
+// 동근마켓: 100원에서 어디까지? — 단계 진화형 동근 경영·미연시 채팅 시뮬레이션 데이터
 
 const DURATION_OPTIONS = [
   { id: '1m', label: '1개월', turns: 30, desc: '30턴 · 가볍게 한 판' },
@@ -18,7 +18,7 @@ const PHASES = [
   { id: 1, name: '1단계 · 맨손 물물교환기', min: 0, desc: '발품과 물물교환으로 종잣돈을 모으는 시기' },
   { id: 2, name: '2단계 · 동네 전문 리셀러', min: 100000, desc: '시세 파악·부품 조합·수리로 수익을 불리는 시기' },
   { id: 3, name: '3단계 · 감정사 & 큰손 컬렉터', min: 5000000, desc: '고액 매물 정보전과 사기 방어가 핵심인 시기' },
-  { id: 4, name: '4단계 · VVIP 전설의 당근러', min: 100000000, desc: '억 단위 거래로 시장을 움직이는 전설의 무대' },
+  { id: 4, name: '4단계 · VVIP 전설의 동근러', min: 100000000, desc: '억 단위 거래로 시장을 움직이는 전설의 무대' },
 ];
 
 const NEIGHBORHOODS = [
@@ -90,7 +90,7 @@ const ITEMS_DB = [
   { id: 'candy', name: '편의점 츄파춥스', emoji: '🍭', tier: 1, cat: 'food', baseValue: 500, desc: '당 떨어질 때 딱 좋은 딸기맛 사탕.' },
   { id: 'cable', name: 'C타입 고속 충전 케이블', emoji: '🔌', tier: 1, cat: 'tech', baseValue: 2500, desc: '자취방에서 늘 사라지는 필수템.' },
   { id: 'umbrella', name: '튼튼한 장우산', emoji: '☂️', tier: 1, cat: 'life', baseValue: 4500, desc: '비 오는 날 가치가 치솟는다.' },
-  { id: 'coffee', name: '스벅 아아 기프티콘', emoji: '🧋', tier: 1, cat: 'food', baseValue: 4500, desc: '대한민국 당근 기축통화.' },
+  { id: 'coffee', name: '스벅 아아 기프티콘', emoji: '🧋', tier: 1, cat: 'food', baseValue: 4500, desc: '대한민국 동근 기축통화.' },
   { id: 'tumbler', name: '미개봉 스텐 텀블러', emoji: '🥤', tier: 1, cat: 'life', baseValue: 8000, desc: '행사 기념품으로 받은 깔끔한 새 상품.' },
   { id: 'book', name: '베스트셀러 경제서적', emoji: '📘', tier: 1, cat: 'hobby', baseValue: 9500, desc: '밑줄 거의 없는 깔끔한 상태.' },
 
@@ -135,12 +135,12 @@ const ITEMS_DB = [
 
   // Tier 6 (2억원 ~ 100억원+)
   { id: 'studio_apt', name: '성수동 수익형 오피스텔', emoji: '🏢', tier: 6, cat: 'vehicle', baseValue: 380000000, desc: '공실률 0%. 매달 월세가 꼬박꼬박 들어온다.' },
-  { id: 'ferrari', name: '페라리 로마 스파이더', emoji: '🔥', tier: 6, cat: 'vehicle', baseValue: 470000000, desc: '당근에 올라온 전설의 매물. 실화냐.' },
+  { id: 'ferrari', name: '페라리 로마 스파이더', emoji: '🔥', tier: 6, cat: 'vehicle', baseValue: 470000000, desc: '동근에 올라온 전설의 매물. 실화냐.' },
   { id: 'small_building', name: '마포구 연남동 꼬마빌딩', emoji: '🏬', tier: 6, cat: 'vehicle', baseValue: 1850000000, desc: '1층 유명 카페 입점. 진정한 건물주의 시작.' },
-  { id: 'gangnam_building', name: '강남역 초역세권 빌딩', emoji: '🏙️', tier: 6, cat: 'vehicle', baseValue: 10000000000, desc: '대한민국 당근 거래의 최종 종착지. 100억 클럽!' },
+  { id: 'gangnam_building', name: '강남역 초역세권 빌딩', emoji: '🏙️', tier: 6, cat: 'vehicle', baseValue: 10000000000, desc: '대한민국 동근 거래의 최종 종착지. 100억 클럽!' },
 ];
 
-// 세트 조합 레시피 (당근 고증!)
+// 세트 조합 레시피 (동근 고증!)
 const CRAFT_RECIPES = [
   {
     id: 'recipe_airpod',
@@ -208,7 +208,7 @@ const CONTACTS_DB = [
   },
 ];
 
-// 판매자 / 구매자 성격 (현실 당근 말투)
+// 판매자 / 구매자 성격 (현실 동근 말투)
 const PERSONAS = [
   {
     id: 'cool',
@@ -300,7 +300,7 @@ const LISTING_TRAITS = [
   {
     id: 'mint',
     label: '미개봉 S급',
-    clue: '선물 받고 뜯지도 않았어요. 당근 처음이라 시세를 잘 몰라서 대충 올려요.',
+    clue: '선물 받고 뜯지도 않았어요. 동근 처음이라 시세를 잘 몰라서 대충 올려요.',
     realValueMult: 1.24,
     askMult: 0.82,
     scamType: null,
@@ -365,7 +365,7 @@ const MARKET_TRENDS = [
   { id: 'rainy_surge', title: '⛈️ 기록적 폭우! (+70%)', desc: '생활/잡화 수요가 70% 폭등했습니다!', cat: 'life', mult: 1.7, badge: '⛈️' },
 ];
 
-// 풍부한 당근 돌발 이벤트
+// 풍부한 동근 돌발 이벤트
 const RANDOM_EVENTS = [
   {
     id: 'free_share',
@@ -391,7 +391,7 @@ const RANDOM_EVENTS = [
   {
     id: 'acquaintance',
     title: '😳 직거래 장소에서 마주친 아는 사람',
-    desc: '지하철역 출구에서 "혹시 당근이세요?"라고 물었는데, 고개를 들어보니 전 직장 팀장님이다...',
+    desc: '지하철역 출구에서 "혹시 동근이세요?"라고 물었는데, 고개를 들어보니 전 직장 팀장님이다...',
     choices: [
       { label: '쿨하게 웃으며 인사하고 안부 나눈다 (매너 +1.2°C, 협상 +1)', effect: 'acq_cool' },
       { label: '모르는 척 물건만 건네고 빛의 속도로 도망 (체력 -1)', effect: 'acq_run' },
@@ -417,7 +417,7 @@ const RANDOM_EVENTS = [
   },
   {
     id: 'kind_neighbor',
-    title: '🥕 따뜻한 당근 이웃',
+    title: '🧡 따뜻한 동근 이웃',
     desc: '지난번에 거래했던 이웃이 "덕분에 잘 쓰고 있어요!"라며 감사 인사와 함께 커피 기프티콘을 보내왔다.',
     choices: [
       { label: '감사히 받는다 (기프티콘 획득 + 매너 +1.0°C)', effect: 'gift_coffee' },
@@ -446,7 +446,7 @@ const RANDOM_EVENTS = [
   {
     id: 'work_gift',
     title: '🏢 회사 창립기념일 선물 지급!',
-    desc: '회사에서 창립기념일 선물로 미개봉 가전제품을 나눠줬다. 집엔 이미 있는데... 당근 각이다!',
+    desc: '회사에서 창립기념일 선물로 미개봉 가전제품을 나눠줬다. 집엔 이미 있는데... 동근 각이다!',
     choices: [
       { label: '미개봉 그대로 내 창고에 챙긴다 (무료 아이템 획득!)', effect: 'work_gift_take' },
       { label: '동기에게 시세대로 바로 현금 처분한다', effect: 'work_gift_cash' },
@@ -458,16 +458,16 @@ const RANDOM_EVENTS = [
     desc: '팀장님이 급한 프로젝트 마감을 부탁했다. 오늘 체력은 빠지지만 특별 수당이 꽤 짭짤하다.',
     choices: [
       { label: '야근하고 특별 수당 챙기기 (체력 -1, 현금 보너스)', effect: 'work_overtime_yes' },
-      { label: '칼퇴하고 당근 직거래에 집중한다 (체력 유지, 협상 +1)', effect: 'work_overtime_no' },
+      { label: '칼퇴하고 동근 직거래에 집중한다 (체력 유지, 협상 +1)', effect: 'work_overtime_no' },
     ],
   },
   {
     id: 'work_quit',
-    title: '🔥 퇴사하고 전업 당근러 선언?',
-    desc: '요즘 당근 수익이 심상치 않다. 회사를 그만두고 당근에 올인하면 하루에 쓸 수 있는 시간이 훨씬 늘어난다!',
+    title: '🔥 퇴사하고 전업 동근러 선언?',
+    desc: '요즘 동근 수익이 심상치 않다. 회사를 그만두고 동근에 올인하면 하루에 쓸 수 있는 시간이 훨씬 늘어난다!',
     requiresJob: '직장인',
     choices: [
-      { label: '사표 던진다! 전업 당근러 선언 (최대 체력 +1 영구 증가!)', effect: 'go_fulltime' },
+      { label: '사표 던진다! 전업 동근러 선언 (최대 체력 +1 영구 증가!)', effect: 'go_fulltime' },
       { label: '안정적인 직장인 병행을 유지한다 (안목 +1, 소소한 월급 보너스)', effect: 'keep_job' },
     ],
   },
@@ -482,7 +482,7 @@ const RANDOM_EVENTS = [
   },
 ];
 
-// 💘 실제 당근 하단 추천 문구 스타일의 대화 칩 (찐 당근 말투)
+// 💘 실제 동근 하단 추천 문구 스타일의 대화 칩 (찐 동근 말투)
 const VN_CHAT_STAGES = [
   // Stage 0: 첫 연락 추천 문구
   [
@@ -584,7 +584,7 @@ const VN_CHAT_STAGES = [
   ],
 ];
 
-// 💼 당근 알바 (거래 외 현금·인맥·스탯 획득 루트)
+// 💼 동근 알바 (거래 외 현금·인맥·스탯 획득 루트)
 const ALBA_JOBS = [
   {
     id: 'dog_walk',
@@ -646,7 +646,7 @@ const COMMUNITY_ACTIONS = [
   },
   {
     id: 'local_club',
-    title: '🏃 당근 동네 모임 (러닝·정보교류)',
+    title: '🏃 동근 동네 모임 (러닝·정보교류)',
     energy: 1,
     desc: '동네 이웃들과 교류하며 안목·협상력·매너온도를 고루 키웁니다.',
   },
@@ -671,8 +671,8 @@ const QUESTS_DB = [
   },
   {
     id: 'q_first_alba',
-    title: '당근 알바 첫 출근',
-    desc: '[알바·동네생활] 탭에서 당근 알바 1회 완료',
+    title: '동근 알바 첫 출근',
+    desc: '[알바·동네생활] 탭에서 동근 알바 1회 완료',
     goal: 1,
     progress: (st) => st.albaCount || 0,
     rewardText: '+10,000원 & 매너 +1.5°C',
@@ -689,7 +689,7 @@ const QUESTS_DB = [
   },
   {
     id: 'q_nego_2',
-    title: '당근 네고 장인',
+    title: '동근 네고 장인',
     desc: '채팅 네고 또는 호감도 할인 2회 성공',
     goal: 2,
     progress: (st) => st.negoSuccessCount || 0,
@@ -716,7 +716,7 @@ const QUESTS_DB = [
   },
   {
     id: 'q_nw_1m',
-    title: '백만장자 당근러',
+    title: '백만장자 동근러',
     desc: '총 자산 1,000,000원 달성하기',
     goal: 1000000,
     progress: (st, nw) => nw,
@@ -734,11 +734,11 @@ const QUESTS_DB = [
   },
 ];
 
-// 🔔 턴 도중 갑자기 날아오는 당근 긴급 푸시 돌발 이벤트!
+// 🔔 턴 도중 갑자기 날아오는 동근 긴급 푸시 돌발 이벤트!
 const MID_TURN_EVENTS = [
   {
     id: 'mid_hidden_cash',
-    title: '🔔 [당근 알림] 방금 거래한 물건에서 비상금 발견!',
+    title: '🔔 [동근 알림] 방금 거래한 물건에서 비상금 발견!',
     desc: '방금 받아온 물건 안쪽 주머니에서 현금 5만원 봉투가 나왔다! 판매자한테 "혹시 안에 뭐 두고 가셨나요?" 물어볼까?',
     choices: [
       { label: '😇 솔직하게 연락해 돌려준다 (매너 +4.0°C · 감동 사례금 확률!)', effect: 'mid_return_cash' },
@@ -747,7 +747,7 @@ const MID_TURN_EVENTS = [
   },
   {
     id: 'mid_ex_chat',
-    title: '🔔 [당근 알림] 전 애인이 내 글에 채팅을 보냈다...',
+    title: '🔔 [동근 알림] 전 애인이 내 글에 채팅을 보냈다...',
     desc: '낯익은 프사와 닉네임... "이거 작년에 내가 사준 건데 여기서 파네? 잘 지내나 봐."',
     choices: [
       { label: '😎 쿨하게 "네 잘 쓰고 넘깁니다~" (협상 +1, 매너 +1.0°C)', effect: 'mid_ex_cool' },
@@ -767,12 +767,12 @@ const MID_TURN_EVENTS = [
 
 // 최종 챌린지 종료 랭크
 const FINAL_RANKS = [
-  { min: 10000000000, rank: 'GOD', title: '당근의 신 (강남 건물주)', desc: '100원으로 시작해 강남 빌딩을 올린 전설. 경제 교과서에 실릴 업적입니다.' },
+  { min: 10000000000, rank: 'GOD', title: '동근의 신 (강남 건물주)', desc: '100원으로 시작해 강남 빌딩을 올린 전설. 경제 교과서에 실릴 업적입니다.' },
   { min: 1000000000, rank: 'SSS', title: '대한민국 리셀 황제', desc: '10억 돌파! 이제 동네가 아니라 시장을 움직이는 큰손입니다.' },
   { min: 100000000, rank: 'SS', title: '억대 자산가', desc: '100원으로 1억을 만들었다! 유튜브 1,000만 조회수 예약.' },
-  { min: 10000000, rank: 'S', title: '전설의 당근 마스터', desc: '천만 원 돌파! 웬만한 중고차 한 대 값을 당근으로 벌어들였습니다.' },
+  { min: 10000000, rank: 'S', title: '전설의 동근 마스터', desc: '천만 원 돌파! 웬만한 중고차 한 대 값을 동근으로 벌어들였습니다.' },
   { min: 1000000, rank: 'A', title: '동네 프로 N잡러', desc: '백만 원 돌파! 이 정도면 월급 부럽지 않은 리셀의 고수.' },
-  { min: 100000, rank: 'B', title: '알뜰한 당근 고수', desc: '100원을 천 배 넘게 불렸습니다. 뛰어난 안목과 협상력!' },
-  { min: 10000, rank: 'C', title: '당근 새싹 상인', desc: '치킨값은 넉넉히 벌었네요. 다음엔 부품 조합과 물물교환을 노려보세요!' },
+  { min: 100000, rank: 'B', title: '알뜰한 동근 고수', desc: '100원을 천 배 넘게 불렸습니다. 뛰어난 안목과 협상력!' },
+  { min: 10000, rank: 'C', title: '동근 새싹 상인', desc: '치킨값은 넉넉히 벌었네요. 다음엔 부품 조합과 물물교환을 노려보세요!' },
   { min: 0, rank: 'D', title: '호구 잡힌 이웃', desc: '사기꾼과 네고 빌런에게 당했지만 좋은 경험이었습니다. 다시 도전!' },
 ];

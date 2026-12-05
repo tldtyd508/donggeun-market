@@ -1,7 +1,7 @@
-// 당근 시뮬레이터 v2 — 단계 진화형 경영·시뮬레이션 엔진
+// 동근마켓 v2 — 단계 진화형 경영·시뮬레이션 엔진
 
-const SAVE_KEY = 'daangn_sim_v2';
-const HOF_KEY = 'daangn_sim_hof_v2';
+const SAVE_KEY = 'donggeun_sim_v2';
+const HOF_KEY = 'donggeun_sim_hof_v2';
 const MAX_INVENTORY = 10;
 const DAYS_PER_SEASON = 15;
 
@@ -237,8 +237,8 @@ function createNewState(mode) {
         dayLabel: 'Turn 1 · 1년차 🌸봄',
         text:
           mode === 'clip'
-            ? '📎 빨간 클립(100원) 하나로 당근 챌린지를 시작했습니다! 물물교환이나 [💼 알바·동네생활]로 첫 종잣돈을 모아보세요.'
-            : '🪙 현금 1,000원으로 당근 챌린지를 시작했습니다! 동네 급매와 알바·동네생활로 자산을 키워보세요.',
+            ? '📎 빨간 클립(100원) 하나로 동근 챌린지를 시작했습니다! 물물교환이나 [💼 알바·동네생활]로 첫 종잣돈을 모아보세요.'
+            : '🪙 현금 1,000원으로 동근 챌린지를 시작했습니다! 동네 급매와 알바·동네생활로 자산을 키워보세요.',
         type: 'event',
         delta: null,
       },
@@ -361,7 +361,7 @@ function generateListings() {
     });
   }
 
-  // 40% 확률로 당근 찐 도파민! [⚡ 방금 올라온 1초 컷 급처 / 선착순 무료나눔] 등장!
+  // 40% 확률로 동근 찐 도파민! [⚡ 방금 올라온 1초 컷 급처 / 선착순 무료나눔] 등장!
   if (Math.random() < 0.4) {
     const isFree = Math.random() < 0.45;
     const flashPool = isFree
@@ -565,7 +565,7 @@ function nextDay() {
     return;
   }
 
-  // 돌발 이벤트 (58% 확률 — 직장·이사·당근 이벤트 포함!)
+  // 돌발 이벤트 (58% 확률 — 직장·이사·동근 이벤트 포함!)
   if (Math.random() < 0.58) {
     triggerRandomEvent();
   } else {
@@ -602,7 +602,7 @@ function openBuyChat(listingUid) {
     negoTries: 0,
     closed: false,
     messages: [
-      { who: 'system', text: `${listing.persona.name}님과의 당근 채팅이 시작되었습니다. 대화로 호감도를 높여보세요!` },
+      { who: 'system', text: `${listing.persona.name}님과의 동근 채팅이 시작되었습니다. 대화로 호감도를 높여보세요!` },
       { who: 'other', text: listing.persona.greeting },
     ],
   };
@@ -737,7 +737,7 @@ function renderChatModal() {
       ? `📦 선입금 택배 구매 (${formatWon(totalCost)} · ⚡0)`
       : `🛡️ 안전결제 구매 (${formatWon(totalCost)} · 수수료 포함)`;
 
-    // 💘 실제 당근 하단 추천 문구 칩 (미연시 대화 + 네고/후려치기 통합!)
+    // 💘 실제 동근 하단 추천 문구 칩 (미연시 대화 + 네고/후려치기 통합!)
     const vnChips = activeChat.vnStage < VN_CHAT_STAGES.length ? VN_CHAT_STAGES[activeChat.vnStage] : [];
     const chipBtnsHtml = [
       ...vnChips.map(
@@ -749,7 +749,7 @@ function renderChatModal() {
 
     actions.innerHTML = `
       <div>
-        <div class="quick-chip-label">🥕 추천 문구</div>
+        <div class="quick-chip-label">🧡 추천 문구</div>
         <div class="quick-chip-bar">${chipBtnsHtml}</div>
       </div>
       <form id="chat-input-form" class="chat-input-form">
@@ -998,7 +998,7 @@ function handleFreeTextChat(text) {
     }
     activeChat.messages.push({ who: 'other', text: '이미 많이 맞춰드렸어요! 더 이상은 어렵습니다.' });
   } else if (/교환|물물|바꿀/.test(t)) {
-    activeChat.messages.push({ who: 'other', text: '물물교환도 괜찮아요! 아래에서 교환할 물건 골라서 제안해 주세요 🥕' });
+    activeChat.messages.push({ who: 'other', text: '물물교환도 괜찮아요! 아래에서 교환할 물건 골라서 제안해 주세요 🧡' });
   } else if (/꺼져|미쳤|비싸네|호구|야 |님아|얼마냐/.test(t)) {
     applyAffinityDelta(-26, '말씀이 너무 무례하시네요. 기분 나빠서 거래 안 할게요.');
   } else if (/커피|음료|간식|선물/.test(t)) {
@@ -1013,7 +1013,7 @@ function handleFreeTextChat(text) {
   } else if (/학생|자취|가난|사정|ㅠㅠ|ㅜㅜ/.test(t)) {
     const d = { cool: -10, urgent: 16, collector: -12, friendly: 22, stingy: -18 }[persona.id] || 5;
     applyAffinityDelta(d, d >= 0 ? '아이고 고생 많으시네요ㅠ 최대한 맞춰볼게요' : '사정은 알겠는데 가격은 그대로입니다.');
-  } else if (/당근이세요|안녕|반갑|어디/.test(t)) {
+  } else if (/동근이세요|안녕|반갑|어디/.test(t)) {
     applyAffinityDelta(6, '네 안녕하세요! 아직 판매중이에요~');
   } else {
     applyAffinityDelta(4, pick([
@@ -1221,12 +1221,12 @@ function openScamResponseModal(itemName, lostAmount, scamType) {
       },
     },
     {
-      label: '📞 당근 고객센터 분쟁조정 신청 (일부 보상 시도)',
+      label: '📞 동근 고객센터 분쟁조정 신청 (일부 보상 시도)',
       fn: () => {
         if (Math.random() < 0.5) {
           const refund = roundPrice(lostAmount * 0.35);
           state.cash += refund;
-          pushFeed(`📞 당근 분쟁조정으로 피해액 일부(${formatWon(refund)})를 보상받았습니다.`, 'good', refund);
+          pushFeed(`📞 동근 분쟁조정으로 피해액 일부(${formatWon(refund)})를 보상받았습니다.`, 'good', refund);
           showToast(`📞 일부 보상 ${formatWon(refund)} 수령!`, 'good');
         } else {
           pushFeed(`📞 분쟁조정을 신청했지만 판매자가 탈퇴해 보상에 실패했습니다.`, 'bad');
@@ -1280,7 +1280,7 @@ function attemptBarterBuy() {
     text:
       cashAdd > 0
         ? `물물교환 챌린지 중인데요! [${myItem.emoji} ${myItem.name}] + 현금 ${formatWon(cashAdd)}으로 교환 가능할까요?`
-        : `안녕하세요! 100원 물물교환 챌린지 중인데 [${myItem.emoji} ${myItem.name}]이랑 교환해주실 수 있나요? 🥕`,
+        : `안녕하세요! 100원 물물교환 챌린지 중인데 [${myItem.emoji} ${myItem.name}]이랑 교환해주실 수 있나요? 🧡`,
   });
 
   if (Math.random() < chance) {
@@ -1449,7 +1449,7 @@ function openSellChat(itemUid) {
 }
 
 // =========================================
-// 💼 당근 알바 & 🏘️ 동네생활 활동
+// 💼 동근 알바 & 🏘️ 동네생활 활동
 // =========================================
 function doAlbaJob(jobId) {
   const job = ALBA_JOBS.find((j) => j.id === jobId);
@@ -1484,14 +1484,14 @@ function doAlbaJob(jobId) {
   maybeTriggerMidTurnEvent();
 }
 
-// 🔔 턴 도중 갑자기 날아오는 당근 긴급 푸시 알림!
+// 🔔 턴 도중 갑자기 날아오는 동근 긴급 푸시 알림!
 function maybeTriggerMidTurnEvent() {
   if (!state || state.midEventTurn === state.day) return;
   if (Math.random() > 0.32) return;
   state.midEventTurn = state.day;
 
   const ev = pick(MID_TURN_EVENTS);
-  document.getElementById('event-badge').textContent = '🔔 당근 긴급 푸시 알림!';
+  document.getElementById('event-badge').textContent = '🔔 동근 긴급 푸시 알림!';
   document.getElementById('event-title').textContent = ev.title;
   document.getElementById('event-desc').textContent = ev.desc;
   const choicesEl = document.getElementById('event-choices');
@@ -1532,7 +1532,7 @@ function doCommunityAction(actionId) {
     const statNames = { eye: '👁️ 안목', nego: '🗣️ 협상력', luck: '🍀 운' };
     state.stats[statPick] += 1;
     state.temp = Number(clamp(state.temp + 1.0, 15, 99).toFixed(1));
-    pushFeed(`🏃 당근 동네 모임에서 이웃들과 친해졌습니다! (${statNames[statPick]} +1, 매너 +1.0°C)`, 'event');
+    pushFeed(`🏃 동근 동네 모임에서 이웃들과 친해졌습니다! (${statNames[statPick]} +1, 매너 +1.0°C)`, 'event');
     showToast(`${statNames[statPick]} +1 & 매너 +1.0°C!`, 'good');
   } else if (actionId === 'scam_expose') {
     state.stats.eye += 1;
@@ -1558,7 +1558,7 @@ function createBuyerOffer(item) {
   if (Math.random() < bidChance) {
     const startBid = Math.max(200, roundPrice(baseVal * hood.richBonus * feverMult * rand(1.38, 1.72)));
     return {
-      buyer: { name: '🔥 당근 채팅방 (99+명 경쟁 중)', avatar: '🔥', tempRange: [45, 70] },
+      buyer: { name: '🔥 동근 채팅방 (99+명 경쟁 중)', avatar: '🔥', tempRange: [45, 70] },
       buyerTemp: 55.5,
       offerType: 'cash',
       isBiddingWar: true,
@@ -1882,7 +1882,7 @@ function resolveEvent(effect) {
     case 'acq_cool':
       state.temp = Number(clamp(state.temp + 1.2, 15, 99).toFixed(1));
       state.stats.nego += 1;
-      pushFeed('😳 전 직장 팀장님과 쿨하게 당근 거래! (매너 +1.2°C, 협상 +1)', 'good');
+      pushFeed('😳 전 직장 팀장님과 쿨하게 동근 거래! (매너 +1.2°C, 협상 +1)', 'good');
       break;
     case 'acq_run':
       state.energy = Math.max(0, state.energy - 1);
@@ -1944,17 +1944,17 @@ function resolveEvent(effect) {
           polished: true,
           needsAppraisal: false,
           isScam: false,
-          note: '🥕 이웃 선물',
+          note: '🧡 이웃 선물',
         });
       } else {
         state.cash += 4500;
       }
-      pushFeed('🥕 따뜻한 동네 이웃에게 스벅 아아 기프티콘을 선물받았습니다!', 'good', 4500);
+      pushFeed('🧡 따뜻한 동네 이웃에게 스벅 아아 기프티콘을 선물받았습니다!', 'good', 4500);
       break;
     }
     case 'refuse_kindly':
       state.temp = Number(clamp(state.temp + 2.5, 15, 99).toFixed(1));
-      pushFeed('🥕 따뜻한 사양으로 동네 미담의 주인공이 되었습니다! (매너 +2.5°C)', 'good');
+      pushFeed('🧡 따뜻한 사양으로 동네 미담의 주인공이 되었습니다! (매너 +2.5°C)', 'good');
       break;
     case 'flea_search': {
       state.stats.eye += 1;
@@ -1996,7 +1996,7 @@ function resolveEvent(effect) {
           note: '🏢 회사 창립기념품',
         });
         if (!state.discoveredIds.includes(gift.id)) state.discoveredIds.push(gift.id);
-        pushFeed(`🏢 회사 창립기념품 [${gift.emoji} ${gift.name}] 공짜 득템! 바로 당근 각!`, 'good', gift.baseValue);
+        pushFeed(`🏢 회사 창립기념품 [${gift.emoji} ${gift.name}] 공짜 득템! 바로 동근 각!`, 'good', gift.baseValue);
         triggerFxBanner(`🏢 회사 선물 득템!! ${gift.emoji}`, 'jackpot');
       } else {
         state.cash += gift.baseValue;
@@ -2021,14 +2021,14 @@ function resolveEvent(effect) {
     }
     case 'work_overtime_no':
       state.stats.nego += 1;
-      pushFeed('💻 정시 칼퇴 사수! 당근 거래에 집중하며 협상력이 올랐습니다. (협상 +1)', 'event');
+      pushFeed('💻 정시 칼퇴 사수! 동근 거래에 집중하며 협상력이 올랐습니다. (협상 +1)', 'event');
       break;
     case 'go_fulltime':
-      state.job = '전업 당근러';
+      state.job = '전업 동근러';
       state.maxEnergy += 1;
       state.energy = state.maxEnergy;
-      pushFeed('🔥 사표 제출! [🥕 전업 당근러]로 전향했습니다! 매일 최대 체력 +1 영구 증가!', 'event');
-      triggerFxBanner('🔥 전업 당근러 선언!! (체력 +1)', 'jackpot');
+      pushFeed('🔥 사표 제출! [🧡 전업 동근러]로 전향했습니다! 매일 최대 체력 +1 영구 증가!', 'event');
+      triggerFxBanner('🔥 전업 동근러 선언!! (체력 +1)', 'jackpot');
       break;
     case 'keep_job': {
       state.stats.eye += 1;
@@ -2159,8 +2159,8 @@ function openEndChallengeModal(isPeriodEnd = false) {
 
   document.getElementById('summary-rank-badge').textContent = rankObj.rank;
   document.getElementById('summary-title').textContent = isPeriodEnd
-    ? `🎉 ${state.maxTurns}턴 당근일지 완주! — ${rankObj.title}`
-    : `나의 당근일지 결산 — ${rankObj.title}`;
+    ? `🎉 ${state.maxTurns}턴 동근마켓 일지 완주! — ${rankObj.title}`
+    : `동근마켓: 100원에서 어디까지? 결산 — ${rankObj.title}`;
   document.getElementById('summary-desc').textContent = rankObj.desc;
   document.getElementById('sum-networth').textContent = formatWon(nw);
   document.getElementById('sum-mult').textContent = `×${Number(mult).toLocaleString()}`;
@@ -2212,7 +2212,7 @@ function renderAll() {
 
   // HUD 스트립
   document.getElementById('hud-phase').textContent = phase.name;
-  document.getElementById('hud-job').textContent = state.job === '전업 당근러' ? '🥕 전업 당근러' : '🏢 직장인';
+  document.getElementById('hud-job').textContent = state.job === '전업 동근러' ? '🧡 전업 동근러' : '🏢 직장인';
   document.getElementById('hud-mult').textContent = `×${mult >= 100 ? Math.round(mult).toLocaleString() : mult.toFixed(1)}`;
   document.getElementById('stat-networth').textContent = formatWon(nw);
   document.getElementById('stat-cash').textContent = formatWon(state.cash);
@@ -2353,7 +2353,7 @@ function copySummaryToClipboard() {
   const rankObj = FINAL_RANKS.find((r) => nw >= r.min) || FINAL_RANKS[FINAL_RANKS.length - 1];
   const mult = (nw / state.startBase).toFixed(1);
   const text = [
-    `🥕 [나의 당근일지] 최종 결산 영수증`,
+    `🧡 [동근마켓: 100원에서 어디까지?] 최종 결산 영수증`,
     `━━━━━━━━━━━━━━━━━━`,
     `🏆 등급: ${rankObj.rank} (${rankObj.title})`,
     `💰 최종 자산: ${formatWon(nw)} (×${Number(mult).toLocaleString()}배)`,
@@ -2401,7 +2401,7 @@ function renderMarketList() {
   const container = document.getElementById('market-list');
   const active = state.listings.filter((l) => !l.sold && !l.blocked);
   if (active.length === 0) {
-    container.innerHTML = `<div class="empty-state">오늘 매물이 모두 거래되었어요! [새로고침]하거나 [다음 날]로 넘어가 보세요 🥕</div>`;
+    container.innerHTML = `<div class="empty-state">오늘 매물이 모두 거래되었어요! [새로고침]하거나 [다음 날]로 넘어가 보세요 🧡</div>`;
     return;
   }
 
@@ -2554,7 +2554,7 @@ function renderInventoryAndCrafts() {
             </div>
           </div>
           <div class="item-actions">
-            <button class="btn btn-primary btn-sm" onclick="openSellChat('${it.uid}')">🥕 판매 / 교환받기</button>
+            <button class="btn btn-primary btn-sm" onclick="openSellChat('${it.uid}')">🧡 판매 / 교환받기</button>
             ${!it.polished ? `<button class="btn btn-outline btn-sm" onclick="polishItem('${it.uid}')">✨ 광택·손질 (⚡1)</button>` : ''}
             ${it.needsAppraisal ? `<button class="btn btn-outline btn-sm" onclick="appraiseItem('${it.uid}')">🔍 진품 감정 (⚡1)</button>` : ''}
           </div>
