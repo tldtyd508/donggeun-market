@@ -278,6 +278,7 @@ function createNewState(mode) {
     claimedQuests: [],
     doneToday: [],
     chatHistory: [],
+    tutorialDismissed: false,
     midEventTurn: 0,
     netWorthHistory: [mode === 'clip' ? 100 : 1000],
     chronicle: [
@@ -491,6 +492,38 @@ function generateListings() {
       sold: false,
       blocked: false,
     });
+  }
+
+  // 🎓 Turn 1 튜토리얼 전용: 다정한 동네 이웃의 첫 교환 친화 매물 1개 보장!
+  if (state.day === 1 && listings.length > 0) {
+    const tutItem = ITEMS_DB.find((x) => x.id === 'cable') || ITEMS_DB[2];
+    const friendlyPersona = PERSONAS.find((p) => p.id === 'friendly') || PERSONAS[3];
+    listings[0] = {
+      uid: uid(),
+      id: tutItem.id,
+      name: tutItem.name,
+      emoji: tutItem.emoji,
+      tier: tutItem.tier,
+      cat: tutItem.cat,
+      isPart: false,
+      isFlashDeal: true,
+      baseValue: tutItem.baseValue,
+      realValue: 3200,
+      askPrice: 2000,
+      trait: {
+        id: 'urgent_gem',
+        label: '🎓 첫 거래 추천',
+        clue: '새로 산 충전기 남아서 저렴하게 올려요~ 물물교환도 환영해요^^',
+        scamType: null,
+        needsAppraisal: false,
+      },
+      isGenuineMystery: true,
+      persona: friendlyPersona,
+      sellerTemp: 58.5,
+      minutesAgo: 2,
+      sold: false,
+      blocked: false,
+    };
   }
 
   state.listings = listings;
@@ -909,69 +942,76 @@ function renderChatModal() {
     }
 
     const buyLabel = invFull
-      ? '창고가 가득 찼어요 (최대 10개)'
+      ? '창고 가득 참'
       : isFreeShare
-      ? '🎁 선착순 무료나눔 받기 (0원 · ⚡1)'
+      ? '🎁 무료나눔 받기 (⚡1)'
       : method === 'online'
-      ? `📲 온라인 즉시 전송 구매 (${formatWon(totalCost)} · ⚡0)`
+      ? `📲 구매 ${formatWon(totalCost)}`
       : method === 'direct'
-      ? `🤝 ${isVeh ? '현장 직거래·계약' : '직거래로 구매'} (${formatWon(totalCost)} · ⚡1)`
+      ? `🤝 ${isVeh ? '현장 계약' : '직거래'} ${formatWon(totalCost)}`
       : method === 'parcel'
-      ? `📦 선입금 택배 구매 (${formatWon(totalCost)} · ⚡0)`
-      : `🛡️ 안전결제 구매 (${formatWon(totalCost)} · 수수료 포함)`;
+      ? `📦 택배 ${formatWon(totalCost)}`
+      : `🛡️ 안전결제 ${formatWon(totalCost)}`;
 
-    // 💘 실제 동근 하단 추천 문구 칩 (무료나눔일 땐 네고 칩 숨김!)
+    // 💘 가로 1줄 스크롤 추천 칩 (무료나눔일 땐 네고 칩 숨김!)
     const vnChips = activeChat.vnStage < VN_CHAT_STAGES.length ? VN_CHAT_STAGES[activeChat.vnStage] : [];
     const chipList = vnChips.map(
       (c) => `<button class="quick-chip" onclick="pickVnChoice('${c.id}')">${c.chip}</button>`
     );
     if (!isFreeShare) {
       chipList.push(
-        `<button class="quick-chip nego-chip" id="btn-nego-mild" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>혹시 ${formatWon(mildPrice)} 가능할까요?</button>`,
+        `<button class="quick-chip nego-chip" id="btn-nego-mild" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>혹시 ${formatWon(mildPrice)} 가능?</button>`,
         `<button class="quick-chip nego-chip" id="btn-nego-bold" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>${formatWon(boldPrice)}에 쿨거래 ㄱㄴ?</button>`
       );
     }
 
-    // 거래 방식 선택 UI (무료나눔·기프티콘·차량/부동산 제약 반영!)
-    let methodHtml = '';
+    // 컴팩트 거래방식 드롭다운 (물리 일반 매물일 때만)
+    let methodSelectHtml = '';
     if (!isFreeShare && !isDigital && !isVeh) {
-      methodHtml = `
-        <div class="method-selector">
-          <button class="method-btn ${method === 'direct' ? 'active' : ''}" onclick="setTradeMethod('direct')">
-            🤝 직거래<span>⚡1 · 사기방어</span>
-          </button>
-          <button class="method-btn ${method === 'parcel' ? 'active' : ''}" onclick="setTradeMethod('parcel')">
-            📦 선입금 택배<span>⚡0 · 사기주의</span>
-          </button>
-          <button class="method-btn ${method === 'safe' ? 'active' : ''}" onclick="setTradeMethod('safe')">
-            🛡️ 안전결제<span>⚡0 · +3.5%</span>
-          </button>
-        </div>
+      methodSelectHtml = `
+        <select id="method-mini-select" class="method-mini-select" onchange="setTradeMethod(this.value)">
+          <option value="direct" ${method === 'direct' ? 'selected' : ''}>🤝 직거래 (⚡1)</option>
+          <option value="parcel" ${method === 'parcel' ? 'selected' : ''}>📦 택배 (⚡0)</option>
+          <option value="safe" ${method === 'safe' ? 'selected' : ''}>🛡️ 안전결제 (+3.5%)</option>
+        </select>
       `;
-    } else if (!isFreeShare && isVeh) {
-      methodHtml = `<div class="quick-chip-label">🚗 차량·부동산 매물은 현장 직거래·계약만 가능합니다.</div>`;
-    } else if (!isFreeShare && isDigital) {
-      methodHtml = `<div class="quick-chip-label">📲 기프티콘·식품은 온라인 즉시 전송으로 체력 소모 없이 거래됩니다.</div>`;
     }
 
+    const showBarterToggle = !isFreeShare && state.inventory.length > 0;
+    const barterDrawerHtml =
+      showBarterToggle && activeChat.showBarterDrawer
+        ? `<div class="barter-drawer">${barterHtml}</div>`
+        : '';
+
     actions.innerHTML = `
-      <div>
-        <div class="quick-chip-label">🧡 추천 문구</div>
-        <div class="quick-chip-bar">${chipList.join('')}</div>
-      </div>
+      <div class="quick-chip-bar">${chipList.join('')}</div>
       <form id="chat-input-form" class="chat-input-form">
         <input id="chat-free-input" class="chat-input" type="text" autocomplete="off"
-          placeholder="${isFreeShare ? '감사 인사를 남겨보세요!' : `메시지 보내기 (예: ${formatWon(mildPrice)} 가능할까요?)`}" />
+          placeholder="${isFreeShare ? '감사 인사를 남겨보세요!' : `메시지 입력 (예: ${formatWon(mildPrice)} 가능할까요?)`}" />
         <button type="submit" class="chat-send-btn" title="전송">↑</button>
       </form>
-      ${methodHtml}
-      <button class="btn btn-primary btn-full" id="btn-buy-now" ${!canAfford || invFull ? 'disabled' : ''}>
-        ${buyLabel}
-      </button>
-      ${barterHtml}
+      ${barterDrawerHtml}
+      <div class="chat-deal-dock">
+        ${methodSelectHtml}
+        <button class="btn btn-primary btn-sm" style="flex:1;" id="btn-buy-now" ${!canAfford || invFull ? 'disabled' : ''}>
+          ${buyLabel}
+        </button>
+        ${
+          showBarterToggle
+            ? `<button class="btn btn-outline btn-sm" id="btn-toggle-barter">${activeChat.showBarterDrawer ? '닫기' : '🔄 교환'}</button>`
+            : ''
+        }
+      </div>
     `;
 
     document.getElementById('btn-buy-now').onclick = executeCashBuy;
+    const toggleBarterBtn = document.getElementById('btn-toggle-barter');
+    if (toggleBarterBtn) {
+      toggleBarterBtn.onclick = () => {
+        activeChat.showBarterDrawer = !activeChat.showBarterDrawer;
+        renderChatModal();
+      };
+    }
     const mildBtn = document.getElementById('btn-nego-mild');
     if (mildBtn) mildBtn.onclick = () => attemptNego(0.15, 'mild');
     const boldBtn = document.getElementById('btn-nego-bold');
@@ -2708,6 +2748,7 @@ function renderAll() {
     .some((q) => q.progress(state, nw) >= q.goal);
   document.getElementById('badge-quest-dot').classList.toggle('hidden', !hasReadyQuest);
 
+  renderTutorialBanner();
   renderSparkline();
   renderQuests();
   renderChatRoomList();
@@ -2715,6 +2756,57 @@ function renderAll() {
   renderInventoryAndCrafts();
   renderAlbaAndCommunity();
   renderContactsAndHoods();
+}
+
+// 🎓 초반 1~4턴 튜토리얼 가이드 배너
+function renderTutorialBanner() {
+  const banner = document.getElementById('tutorial-banner');
+  if (!banner || !state) return;
+  if (state.tutorialDismissed || state.day > 4) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  const steps = {
+    1: {
+      step: '🎓 STEP 1 / 4 · 첫 채팅 & 물물교환',
+      desc: '홈의 [🎓 첫 거래 추천] 매물에 채팅을 걸어 추천 문구로 호감도를 올리고, 하단 [🔄 교환]으로 빨간 클립을 업그레이드해 보세요!',
+      targetView: 'home',
+      btnLabel: '홈 보기',
+    },
+    2: {
+      step: '🎓 STEP 2 / 4 · 판매글 작성 & 첫 수익',
+      desc: '얻은 물건을 [📦 내 창고]에서 팔아보세요! 사진·글 스타일과 희망가, 가격 제안 옵션을 직접 설정할 수 있습니다.',
+      targetView: 'inventory',
+      btnLabel: '창고 가기',
+    },
+    3: {
+      step: '🎓 STEP 3 / 4 · 동네 알바 & 의뢰 보상',
+      desc: '[🏘️ 동네생활]에서 알바를 뛰어 종잣돈을 모으고, 완료된 퀘스트 보상을 챙겨보세요! (1일 1회)',
+      targetView: 'life',
+      btnLabel: '동네생활',
+    },
+    4: {
+      step: '🎓 STEP 4 / 4 · 꿀매물 vs 사기 & 연대기',
+      desc: '[🔥 꿀매물]을 네고로 깎아 사고, 사기 의심 매물은 직거래/안전결제로 피하세요! [💬 채팅]에서 공식 연대기와 과거 대화도 볼 수 있습니다.',
+      targetView: 'chat',
+      btnLabel: '채팅 보기',
+    },
+  };
+
+  const cur = steps[state.day];
+  if (!cur) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  banner.classList.remove('hidden');
+  document.getElementById('tut-step-label').textContent = cur.step;
+  document.getElementById('tut-desc-text').textContent = cur.desc;
+  const goBtn = document.getElementById('btn-tut-go');
+  goBtn.textContent = cur.btnLabel;
+  goBtn.classList.toggle('hidden', activeView === cur.targetView);
+  goBtn.onclick = () => switchView(cur.targetView);
 }
 
 // 📈 실시간 자산 추이 스파크라인 SVG 렌더링 (나의 동근 탭)
@@ -3245,6 +3337,12 @@ function init() {
   document.getElementById('btn-next-day').addEventListener('click', nextDay);
   document.getElementById('btn-recover-temp').addEventListener('click', recoverMannerTemp);
   document.getElementById('btn-close-chat').addEventListener('click', closeChatModal);
+  document.getElementById('btn-tut-skip').addEventListener('click', () => {
+    if (!state) return;
+    state.tutorialDismissed = true;
+    saveState();
+    renderTutorialBanner();
+  });
 
   document.querySelectorAll('[data-train]').forEach((btn) => {
     btn.addEventListener('click', () => trainStat(btn.dataset.train));
