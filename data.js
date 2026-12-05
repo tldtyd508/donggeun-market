@@ -516,6 +516,7 @@ const RANDOM_EVENTS = [
     id: 'work_gift',
     title: '🏢 회사 창립기념일 선물 지급!',
     desc: '회사에서 창립기념일 선물로 미개봉 가전제품을 나눠줬다. 집엔 이미 있는데... 동근 각이다!',
+    requiresJob: '직장인',
     choices: [
       { label: '미개봉 그대로 내 창고에 챙긴다 (무료 아이템 획득!)', effect: 'work_gift_take' },
       { label: '동기에게 시세대로 바로 현금 처분한다', effect: 'work_gift_cash' },
@@ -525,6 +526,7 @@ const RANDOM_EVENTS = [
     id: 'work_overtime',
     title: '💻 갑작스러운 회사 야근 & 인센티브',
     desc: '팀장님이 급한 프로젝트 마감을 부탁했다. 오늘 체력은 빠지지만 특별 수당이 꽤 짭짤하다.',
+    requiresJob: '직장인',
     choices: [
       { label: '야근하고 특별 수당 챙기기 (체력 -1, 현금 보너스)', effect: 'work_overtime_yes' },
       { label: '칼퇴하고 동근 직거래에 집중한다 (체력 유지, 협상 +1)', effect: 'work_overtime_no' },

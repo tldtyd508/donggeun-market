@@ -93,6 +93,14 @@ function isSuspended() {
   return state && state.temp < 30.0;
 }
 
+function isDigitalGift(item) {
+  return item && item.cat === 'food' && (item.baseValue || item.realValue || 0) < 100000;
+}
+
+function isVehicleOrRealEstate(item) {
+  return item && item.cat === 'vehicle';
+}
+
 function showToast(msg, type = '') {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
@@ -268,6 +276,7 @@ function createNewState(mode) {
     bestItemName: mode === 'clip' ? '📎 빨간 클립' : '🪙 현금 1,000원',
     bestItemVal: mode === 'clip' ? 100 : 1000,
     claimedQuests: [],
+    doneToday: [],
     midEventTurn: 0,
     netWorthHistory: [mode === 'clip' ? 100 : 1000],
     chronicle: [
@@ -384,15 +393,22 @@ function generateListings() {
     usedToday.add(baseItem.id);
 
     const luckBonus = state.stats.luck * 0.02 + (hasContact('vvip_broker') ? 0.06 : 0);
+    const isDigital = isDigitalGift(baseItem);
+    const isVeh = isVehicleOrRealEstate(baseItem);
+    const canDirty = !isDigital && baseItem.baseValue < 200000000;
+    const canAppraise = !isDigital && !isVeh && baseItem.baseValue >= 30000 && ['fashion', 'hobby', 'tech'].includes(baseItem.cat);
+    const canBrickScam = !isDigital && !isVeh && baseItem.baseValue >= 10000;
+    const canDefectScam = !isDigital && baseItem.baseValue >= 10000 && ['tech', 'hobby', 'vehicle'].includes(baseItem.cat);
+
     const roll = Math.random();
     let trait;
-    if (roll < 0.13 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'urgent_gem');
-    else if (roll < 0.25 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'mint');
-    else if (roll < 0.37) trait = LISTING_TRAITS.find((t) => t.id === 'dirty');
-    else if (roll < 0.47) trait = LISTING_TRAITS.find((t) => t.id === 'mystery_vintage');
-    else if (roll < 0.56 && i >= 2) trait = LISTING_TRAITS.find((t) => t.id === 'scam_brick');
-    else if (roll < 0.64 && i >= 2) trait = LISTING_TRAITS.find((t) => t.id === 'scam_defect');
-    else if (roll < 0.74) trait = LISTING_TRAITS.find((t) => t.id === 'overpriced');
+    if (roll < 0.14 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'urgent_gem');
+    else if (roll < 0.26 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'mint');
+    else if (roll < 0.38 && canDirty) trait = LISTING_TRAITS.find((t) => t.id === 'dirty');
+    else if (roll < 0.48 && canAppraise) trait = LISTING_TRAITS.find((t) => t.id === 'mystery_vintage');
+    else if (roll < 0.57 && i >= 2 && canBrickScam) trait = LISTING_TRAITS.find((t) => t.id === 'scam_brick');
+    else if (roll < 0.65 && i >= 2 && canDefectScam) trait = LISTING_TRAITS.find((t) => t.id === 'scam_defect');
+    else if (roll < 0.75) trait = LISTING_TRAITS.find((t) => t.id === 'overpriced');
     else trait = LISTING_TRAITS.find((t) => t.id === 'normal');
 
     const persona = pick(PERSONAS);
@@ -597,6 +613,7 @@ function nextDay() {
   const prevSeason = getSeasonInfo(state.day).season.id;
   state.day += 1;
   state.energy = state.maxEnergy;
+  state.doneToday = [];
 
   if (!state.netWorthHistory) state.netWorthHistory = [state.startBase || 100];
   state.netWorthHistory.push(getNetWorth());
@@ -666,12 +683,13 @@ function openBuyChat(listingUid) {
   const listing = state.listings.find((l) => l.uid === listingUid);
   if (!listing || listing.sold || listing.blocked) return;
 
+  const defaultMethod = isDigitalGift(listing) ? 'online' : 'direct';
   const startAffinity = clamp(45 + Math.round((state.temp - 36.5) * 0.8), 25, 70);
   activeChat = {
     mode: 'buy',
     listing,
     currentPrice: listing.askPrice,
-    tradeMethod: 'direct', // 'direct' | 'parcel' | 'safe'
+    tradeMethod: defaultMethod, // 'direct' | 'parcel' | 'safe' | 'online'
     selectedBarterUid: state.inventory.length > 0 ? state.inventory[0].uid : null,
     barterTriedUids: [],
     affinity: startAffinity,
@@ -850,8 +868,12 @@ function renderChatModal() {
   }
 
   if (isBuy) {
+    const l = activeChat.listing;
+    const isFreeShare = activeChat.currentPrice === 0;
+    const isDigital = isDigitalGift(l);
+    const isVeh = isVehicleOrRealEstate(l);
     const method = activeChat.tradeMethod;
-    const fee = method === 'safe' ? Math.max(100, Math.round(activeChat.currentPrice * 0.035)) : 0;
+    const fee = method === 'safe' && !isFreeShare ? Math.max(100, Math.round(activeChat.currentPrice * 0.035)) : 0;
     const totalCost = activeChat.currentPrice + fee;
     const canAfford = state.cash >= totalCost;
     const invFull = state.inventory.length >= MAX_INVENTORY;
@@ -859,7 +881,7 @@ function renderChatModal() {
     const boldPrice = roundPrice(activeChat.currentPrice * 0.55);
 
     let barterHtml = '';
-    if (state.inventory.length > 0) {
+    if (!isFreeShare && state.inventory.length > 0) {
       if (!activeChat.selectedBarterUid || !state.inventory.some((i) => i.uid === activeChat.selectedBarterUid)) {
         activeChat.selectedBarterUid = state.inventory[0].uid;
       }
@@ -887,43 +909,61 @@ function renderChatModal() {
 
     const buyLabel = invFull
       ? '창고가 가득 찼어요 (최대 10개)'
+      : isFreeShare
+      ? '🎁 선착순 무료나눔 받기 (0원 · ⚡1)'
+      : method === 'online'
+      ? `📲 온라인 즉시 전송 구매 (${formatWon(totalCost)} · ⚡0)`
       : method === 'direct'
-      ? `🤝 직거래로 구매 (${formatWon(totalCost)} · ⚡1)`
+      ? `🤝 ${isVeh ? '현장 직거래·계약' : '직거래로 구매'} (${formatWon(totalCost)} · ⚡1)`
       : method === 'parcel'
       ? `📦 선입금 택배 구매 (${formatWon(totalCost)} · ⚡0)`
       : `🛡️ 안전결제 구매 (${formatWon(totalCost)} · 수수료 포함)`;
 
-    // 💘 실제 동근 하단 추천 문구 칩 (미연시 대화 + 네고/후려치기 통합!)
+    // 💘 실제 동근 하단 추천 문구 칩 (무료나눔일 땐 네고 칩 숨김!)
     const vnChips = activeChat.vnStage < VN_CHAT_STAGES.length ? VN_CHAT_STAGES[activeChat.vnStage] : [];
-    const chipBtnsHtml = [
-      ...vnChips.map(
-        (c) => `<button class="quick-chip" onclick="pickVnChoice('${c.id}')">${c.chip}</button>`
-      ),
-      `<button class="quick-chip nego-chip" id="btn-nego-mild" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>혹시 ${formatWon(mildPrice)} 가능할까요?</button>`,
-      `<button class="quick-chip nego-chip" id="btn-nego-bold" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>${formatWon(boldPrice)}에 쿨거래 ㄱㄴ?</button>`,
-    ].join('');
+    const chipList = vnChips.map(
+      (c) => `<button class="quick-chip" onclick="pickVnChoice('${c.id}')">${c.chip}</button>`
+    );
+    if (!isFreeShare) {
+      chipList.push(
+        `<button class="quick-chip nego-chip" id="btn-nego-mild" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>혹시 ${formatWon(mildPrice)} 가능할까요?</button>`,
+        `<button class="quick-chip nego-chip" id="btn-nego-bold" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>${formatWon(boldPrice)}에 쿨거래 ㄱㄴ?</button>`
+      );
+    }
+
+    // 거래 방식 선택 UI (무료나눔·기프티콘·차량/부동산 제약 반영!)
+    let methodHtml = '';
+    if (!isFreeShare && !isDigital && !isVeh) {
+      methodHtml = `
+        <div class="method-selector">
+          <button class="method-btn ${method === 'direct' ? 'active' : ''}" onclick="setTradeMethod('direct')">
+            🤝 직거래<span>⚡1 · 사기방어</span>
+          </button>
+          <button class="method-btn ${method === 'parcel' ? 'active' : ''}" onclick="setTradeMethod('parcel')">
+            📦 선입금 택배<span>⚡0 · 사기주의</span>
+          </button>
+          <button class="method-btn ${method === 'safe' ? 'active' : ''}" onclick="setTradeMethod('safe')">
+            🛡️ 안전결제<span>⚡0 · +3.5%</span>
+          </button>
+        </div>
+      `;
+    } else if (!isFreeShare && isVeh) {
+      methodHtml = `<div class="quick-chip-label">🚗 차량·부동산 매물은 현장 직거래·계약만 가능합니다.</div>`;
+    } else if (!isFreeShare && isDigital) {
+      methodHtml = `<div class="quick-chip-label">📲 기프티콘·식품은 온라인 즉시 전송으로 체력 소모 없이 거래됩니다.</div>`;
+    }
 
     actions.innerHTML = `
       <div>
         <div class="quick-chip-label">🧡 추천 문구</div>
-        <div class="quick-chip-bar">${chipBtnsHtml}</div>
+        <div class="quick-chip-bar">${chipList.join('')}</div>
       </div>
       <form id="chat-input-form" class="chat-input-form">
         <input id="chat-free-input" class="chat-input" type="text" autocomplete="off"
-          placeholder="메시지 보내기 (예: ${formatWon(mildPrice)} 가능할까요?)" />
+          placeholder="${isFreeShare ? '감사 인사를 남겨보세요!' : `메시지 보내기 (예: ${formatWon(mildPrice)} 가능할까요?)`}" />
         <button type="submit" class="chat-send-btn" title="전송">↑</button>
       </form>
-      <div class="method-selector">
-        <button class="method-btn ${method === 'direct' ? 'active' : ''}" onclick="setTradeMethod('direct')">
-          🤝 직거래<span>⚡1 · 사기방어</span>
-        </button>
-        <button class="method-btn ${method === 'parcel' ? 'active' : ''}" onclick="setTradeMethod('parcel')">
-          📦 선입금 택배<span>⚡0 · 사기주의</span>
-        </button>
-        <button class="method-btn ${method === 'safe' ? 'active' : ''}" onclick="setTradeMethod('safe')">
-          🛡️ 안전결제<span>⚡0 · +3.5%</span>
-        </button>
-      </div>
+      ${methodHtml}
       <button class="btn btn-primary btn-full" id="btn-buy-now" ${!canAfford || invFull ? 'disabled' : ''}>
         ${buyLabel}
       </button>
@@ -931,8 +971,10 @@ function renderChatModal() {
     `;
 
     document.getElementById('btn-buy-now').onclick = executeCashBuy;
-    document.getElementById('btn-nego-mild').onclick = () => attemptNego(0.15, 'mild');
-    document.getElementById('btn-nego-bold').onclick = () => attemptNego(0.45, 'bold');
+    const mildBtn = document.getElementById('btn-nego-mild');
+    if (mildBtn) mildBtn.onclick = () => attemptNego(0.15, 'mild');
+    const boldBtn = document.getElementById('btn-nego-bold');
+    if (boldBtn) boldBtn.onclick = () => attemptNego(0.45, 'bold');
     document.getElementById('chat-input-form').onsubmit = (e) => {
       e.preventDefault();
       const input = document.getElementById('chat-free-input');
@@ -989,12 +1031,12 @@ function renderChatModal() {
 }
 
 function closeChatModal() {
-  const wasClosedCompleted = activeChat && activeChat.closed && state.tradesCount > 0;
+  const ctx = activeChat && activeChat.closed ? activeChat.completedContext : null;
   activeChat = null;
   document.getElementById('chat-modal').classList.add('hidden');
   renderAll();
-  if (wasClosedCompleted) {
-    maybeTriggerMidTurnEvent();
+  if (ctx) {
+    maybeTriggerMidTurnEvent(ctx);
   }
 }
 
@@ -1271,10 +1313,11 @@ function attemptNego(discountRatio, style, customText = null, explicitPrice = nu
 
 function executeCashBuy() {
   const { listing, currentPrice, tradeMethod } = activeChat;
-  const fee = tradeMethod === 'safe' ? Math.max(100, Math.round(currentPrice * 0.035)) : 0;
+  const isFreeShare = currentPrice === 0;
+  const fee = tradeMethod === 'safe' && !isFreeShare ? Math.max(100, Math.round(currentPrice * 0.035)) : 0;
   const totalCost = currentPrice + fee;
   if (state.cash < totalCost || state.inventory.length >= MAX_INVENTORY) return;
-  if (tradeMethod === 'direct' && !consumeEnergy(1)) return;
+  if ((tradeMethod === 'direct' || isFreeShare) && !consumeEnergy(1)) return;
 
   // 1) 직거래 시 노쇼 확률 체크
   if (tradeMethod === 'direct' && Math.random() < listing.persona.noshowRate) {
@@ -1338,12 +1381,22 @@ function executeCashBuy() {
     return;
   }
 
-  const methodTag = tradeMethod === 'direct' ? '직거래' : tradeMethod === 'parcel' ? '택배' : '안전결제';
-  pushFeed(`🛒 [${newItem.emoji} ${newItem.name}] ${methodTag}로 ${formatWon(totalCost)}에 구매`, 'normal', -totalCost);
+  const methodTag =
+    currentPrice === 0
+      ? '무료나눔'
+      : tradeMethod === 'online'
+      ? '온라인 전송'
+      : tradeMethod === 'direct'
+      ? '직거래'
+      : tradeMethod === 'parcel'
+      ? '택배'
+      : '안전결제';
+  pushFeed(`🛒 [${newItem.emoji} ${newItem.name}] ${methodTag}로 ${currentPrice === 0 ? '0원 득템!' : `${formatWon(totalCost)}에 구매`}`, 'normal', -totalCost);
   activeChat.messages.push({ who: 'me', text: `거래 감사합니다! 좋은 하루 되세요 😊` });
-  activeChat.messages.push({ who: 'system', text: `✅ 구매 완료! 내 창고에서 확인하세요. (매너온도 +0.4°C)` });
+  activeChat.messages.push({ who: 'system', text: `✅ 거래 완료! 내 창고에서 확인하세요. (매너온도 +0.4°C)` });
   activeChat.closed = true;
-  showToast(`🛒 ${newItem.emoji} ${newItem.name} 구매 완료!`, 'good');
+  activeChat.completedContext = !isDigitalGift(listing) && !isVehicleOrRealEstate(listing) ? 'buy_physical' : 'buy_digital';
+  showToast(`🛒 ${newItem.emoji} ${newItem.name} 획득 완료!`, 'good');
 
   checkMilestonesAndContacts();
   saveState();
@@ -1691,7 +1744,13 @@ function openSellChat(itemUid) {
 function doAlbaJob(jobId) {
   const job = ALBA_JOBS.find((j) => j.id === jobId);
   if (!job) return;
+  if (!state.doneToday) state.doneToday = [];
+  if (state.doneToday.includes(`alba_${jobId}`)) {
+    showToast('이미 오늘 완료한 알바입니다! 내일 다시 지원할 수 있어요.', 'bad');
+    return;
+  }
   if (!consumeEnergy(job.energy)) return;
+  state.doneToday.push(`alba_${jobId}`);
 
   let earned = job.pay;
   const jackpotHit = Math.random() < clamp(0.28 + state.stats.luck * 0.04, 0.25, 0.65);
@@ -1718,16 +1777,23 @@ function doAlbaJob(jobId) {
   checkMilestonesAndContacts();
   saveState();
   renderAll();
-  maybeTriggerMidTurnEvent();
+  maybeTriggerMidTurnEvent('alba');
 }
 
-// 🔔 턴 도중 갑자기 날아오는 동근 긴급 푸시 알림!
-function maybeTriggerMidTurnEvent() {
+// 🔔 턴 도중 갑자기 날아오는 동근 긴급 푸시 알림! (상황에 맞는 이벤트만 출현)
+function maybeTriggerMidTurnEvent(context = 'sell') {
   if (!state || state.midEventTurn === state.day) return;
-  if (Math.random() > 0.32) return;
-  state.midEventTurn = state.day;
+  if (Math.random() > 0.3) return;
 
-  const ev = pick(MID_TURN_EVENTS);
+  const eligible = MID_TURN_EVENTS.filter((ev) => {
+    if (ev.id === 'mid_hidden_cash') return context === 'buy_physical';
+    if (ev.id === 'mid_ex_chat') return context === 'sell' || state.inventory.length > 0;
+    return true;
+  });
+  if (eligible.length === 0) return;
+
+  state.midEventTurn = state.day;
+  const ev = pick(eligible);
   document.getElementById('event-badge').textContent = '🔔 동근 긴급 푸시 알림!';
   document.getElementById('event-title').textContent = ev.title;
   document.getElementById('event-desc').textContent = ev.desc;
@@ -1748,7 +1814,13 @@ function maybeTriggerMidTurnEvent() {
 function doCommunityAction(actionId) {
   const act = COMMUNITY_ACTIONS.find((a) => a.id === actionId);
   if (!act) return;
+  if (!state.doneToday) state.doneToday = [];
+  if (state.doneToday.includes(`comm_${actionId}`)) {
+    showToast('이미 오늘 참여한 활동입니다! 내일 다시 참여할 수 있어요.', 'bad');
+    return;
+  }
   if (!consumeEnergy(act.energy)) return;
+  state.doneToday.push(`comm_${actionId}`);
 
   if (actionId === 'find_pet') {
     const findChance = clamp(0.35 + state.stats.luck * 0.05 + state.stats.eye * 0.03, 0.3, 0.75);
@@ -2033,6 +2105,7 @@ function acceptSellOffer() {
   activeChat.messages.push({ who: 'me', text: `거래 감사해요~ 매너 평가 남길게요!` });
   activeChat.messages.push({ who: 'system', text: `✅ 거래 완료! (매너온도 +0.5°C)` });
   activeChat.closed = true;
+  activeChat.completedContext = 'sell';
 
   checkMilestonesAndContacts();
   saveState();
@@ -2817,35 +2890,40 @@ function renderMarketList() {
 
 function renderAlbaAndCommunity() {
   const curPhase = getCurrentPhase().id;
+  const doneToday = state.doneToday || [];
   document.getElementById('alba-list').innerHTML = ALBA_JOBS.map((j) => {
     const locked = curPhase < j.minPhase;
+    const done = doneToday.includes(`alba_${j.id}`);
     return `
-      <div class="contact-card ${locked ? 'locked' : ''}">
+      <div class="contact-card ${locked || done ? 'locked' : ''}">
         <div class="contact-info">
           <strong>${j.title}</strong>
           <p>${j.desc}</p>
           <p style="color:var(--carrot);font-weight:700;margin-top:2px;">
-            일당 ${formatWon(j.pay)} (+랜덤 팁) · 체력 ⚡${j.energy}
+            일당 ${formatWon(j.pay)} (+랜덤 팁) · 체력 ⚡${j.energy} · 1일 1회
           </p>
         </div>
-        <button class="btn btn-primary btn-sm" ${locked ? 'disabled' : ''} onclick="doAlbaJob('${j.id}')">
-          ${locked ? `${j.minPhase}단계 해금` : '지원하기'}
+        <button class="btn ${done ? 'btn-secondary' : 'btn-primary'} btn-sm" ${locked || done ? 'disabled' : ''} onclick="doAlbaJob('${j.id}')">
+          ${locked ? `${j.minPhase}단계 해금` : done ? '오늘 완료' : '지원하기'}
         </button>
       </div>
     `;
   }).join('');
 
-  document.getElementById('community-list').innerHTML = COMMUNITY_ACTIONS.map((a) => `
-    <div class="contact-card">
+  document.getElementById('community-list').innerHTML = COMMUNITY_ACTIONS.map((a) => {
+    const done = doneToday.includes(`comm_${a.id}`);
+    return `
+    <div class="contact-card ${done ? 'locked' : ''}">
       <div class="contact-info">
         <strong>${a.title}</strong>
         <p>${a.desc}</p>
       </div>
-      <button class="btn btn-outline btn-sm" onclick="doCommunityAction('${a.id}')">
-        참여 (⚡${a.energy})
+      <button class="btn ${done ? 'btn-secondary' : 'btn-outline'} btn-sm" ${done ? 'disabled' : ''} onclick="doCommunityAction('${a.id}')">
+        ${done ? '오늘 완료' : `참여 (⚡${a.energy})`}
       </button>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 function renderInventoryAndCrafts() {
