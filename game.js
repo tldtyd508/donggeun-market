@@ -1795,12 +1795,25 @@ function createBuyerOffer(item, myAskPrice = null, opts = {}) {
   const allowNego = opts.allowNego !== false;
   const allowBarter = opts.allowBarter !== false;
 
-  // 급처가 + 썰풀기 스타일 + 촬영·글빨 → 입찰 전쟁 확률 대폭 상승!!
-  const styleBidBoost = style === 'viral' ? 0.18 : style === 'aesthetic' ? 0.06 : 0;
-  const bidBoost = askRatio <= 0.92 ? 0.3 : askRatio <= 1.1 ? 0.08 : -0.14;
-  const bidChance = clamp(0.24 + bidBoost + styleBidBoost + copyLv * 0.025 + state.stats.luck * 0.02, 0.08, 0.78);
-  if (Math.random() < bidChance) {
-    const startBid = Math.max(ask, roundPrice(baseVal * hood.richBonus * (1 + copyLv * 0.03) * rand(1.32, 1.68)));
+  // 🔥 채팅 99+ 입찰 전쟁: 10만원 이상 인기 실물 매물 + (품귀/떡상 시세 중이거나 급처가로 던졌을 때만 희소하게 발동!)
+  const trendMult = getTrendMultiplier(item.cat);
+  const isHotShortage = trendMult >= 1.35; // 품절 대란 / 바이럴 떡상 등 매물 품귀 상태!
+  const isEligibleForBid = baseVal >= 100000 && !(item.cat === 'food' && baseVal < 1000000);
+
+  let bidChance = 0;
+  if (isEligibleForBid) {
+    if (isHotShortage) {
+      // 품귀 대란 중이면 높은 확률로 입찰 전쟁!
+      const styleBoost = style === 'viral' ? 0.12 : style === 'aesthetic' ? 0.05 : 0;
+      bidChance = clamp(0.32 + styleBoost + copyLv * 0.02 + state.stats.luck * 0.015, 0.25, 0.62);
+    } else if (askRatio <= 0.88) {
+      // 평상시엔 10만원+ 매물을 급처가로 싸게 던졌을 때만 아주 가끔!
+      bidChance = clamp(0.08 + (style === 'viral' ? 0.06 : 0) + copyLv * 0.01, 0.05, 0.2);
+    }
+  }
+
+  if (bidChance > 0 && Math.random() < bidChance) {
+    const startBid = Math.max(ask, roundPrice(baseVal * hood.richBonus * (1 + copyLv * 0.03) * rand(1.28, 1.55)));
     return {
       buyer: { name: '🔥 동근 채팅방 (99+명 경쟁 중)', avatar: '🔥', tempRange: [45, 70] },
       buyerTemp: 55.5,
@@ -1812,7 +1825,9 @@ function createBuyerOffer(item, myAskPrice = null, opts = {}) {
       swapTemplate: null,
       cashOffer: startBid,
       offerSummary: `🔥 경매 최고가 ${formatWon(startBid)}`,
-      openingLine: `⚡ 채팅이 폭주합니다!! "저요! ${formatWon(startBid)} 드릴게요! 다른 분께 팔지 마세요!!"`,
+      openingLine: isHotShortage
+        ? `⚡ 지금 매물 씨가 말라서 채팅이 폭주합니다!! "저요! ${formatWon(startBid)} 드릴게요! 제발 저한테 파세요!!"`
+        : `⚡ 초급처 매물에 채팅이 몰렸습니다!! "제가 ${formatWon(startBid)} 더 드릴게요! 지금 바로 갑니다!!"`,
     };
   }
 
