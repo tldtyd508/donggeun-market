@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>나의 당근일지 — 100원에서 어디까지?</title>
+  <meta name="description" content="100원 빨간 클립으로 시작해 물물교환·당근 채팅 심리전·당근 알바·동네생활로 어디까지 불릴 수 있을까? 무설치 무료 웹게임!" />
+  <meta property="og:title" content="🥕 나의 당근일지 — 100원에서 어디까지?" />
+  <meta property="og:description" content="100원 빨간 클립으로 시작하는 동네 당근 생존·거래 시뮬레이션! 네고 심리전, 사기 방어, 당근 알바, 동네생활까지." />
+  <meta property="og:type" content="website" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
+  <link rel="stylesheet" href="styles.css?v=7" />
+</head>
+<body>
+  <!-- 시작 화면 -->
+  <div id="start-screen" class="start-screen">
+    <div class="start-card">
+      <div class="start-badge">🥕 당근 생활 · 거래 시뮬레이션</div>
+      <h1 class="start-title">나의 당근일지</h1>
+      <p class="start-subtitle">100원으로 시작하는 동네 생존·자산 기록</p>
+      <p class="start-desc">
+        중고거래·미연시급 채팅 심리전·당근 알바·동네생활,<br />
+        그리고 직장·이사 변수까지! 정해진 기간 동안 어디까지 갈 수 있을까요?
+      </p>
+
+      <div id="hof-banner" class="hof-banner hidden">
+        🏆 역대 최고 기록: <strong id="hof-best-val">0원</strong> (<span id="hof-best-rank">D</span>)
+      </div>
+
+      <div class="start-options">
+        <div class="start-pick-label">챌린지 기간 선택</div>
+        <div class="duration-picks">
+          <button class="dur-btn active" data-turns="30">
+            <strong>1개월</strong><span>30턴</span>
+          </button>
+          <button class="dur-btn" data-turns="90">
+            <strong>3개월</strong><span>90턴</span>
+          </button>
+          <button class="dur-btn" data-turns="180">
+            <strong>6개월</strong><span>180턴</span>
+          </button>
+          <button class="dur-btn" data-turns="360">
+            <strong>12개월</strong><span>360턴</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="start-options">
+        <div class="start-pick-label">시작 방식 선택</div>
+        <div class="start-picks">
+          <button class="pick-btn active" data-start="clip">
+            <span class="pick-emoji">📎</span>
+            <span class="pick-name">빨간 클립</span>
+            <span class="pick-sub">100원 · 물물교환 정석</span>
+          </button>
+          <button class="pick-btn" data-start="cash">
+            <span class="pick-emoji">🪙</span>
+            <span class="pick-name">현금 1,000원</span>
+            <span class="pick-sub">조금 여유로운 출발</span>
+          </button>
+        </div>
+      </div>
+
+      <button id="btn-start-game" class="btn btn-primary btn-lg btn-full">
+        나의 당근일지 시작하기
+      </button>
+      <button id="btn-continue-game" class="btn btn-secondary btn-full hidden">
+        이전 기록 이어하기
+      </button>
+    </div>
+  </div>
+
+  <!-- 메인 앱 -->
+  <div id="app" class="app hidden">
+    <!-- 상단 컴팩트 HUD -->
+    <header class="top-header">
+      <div class="header-inner">
+        <div class="header-left">
+          <span id="hdr-turn" class="turn-pill">Turn 1 / 30</span>
+          <button id="btn-neighborhood" class="neighborhood-pill" title="활동 동네 변경">
+            <span id="hdr-hood-badge">🌱</span>
+            <span id="hdr-hood-name">관악구 신림동</span>
+          </button>
+          <span id="hdr-date" class="date-pill">1년차 🌸봄</span>
+        </div>
+        <div class="header-right">
+          <div class="energy-pill" title="오늘 남은 행동력">⚡ <span id="hdr-energy">4/4</span></div>
+          <div id="hdr-temp-pill" class="temp-pill" title="매너온도 (30°C 이하 시 이용제한)">
+            <span id="hdr-temp">36.5°C</span>
+            <span id="hdr-temp-face">😊</span>
+          </div>
+          <button id="btn-end-challenge" class="btn btn-ghost btn-xs end-btn" title="챌린지 종료하고 결과 보기">
+            종료
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 상단 자산·단계·트렌드 스트립 -->
+    <section class="hud-strip-wrap">
+      <div class="hud-strip">
+        <div class="hud-asset-main">
+          <div class="hud-phase-row">
+            <span id="hud-phase" class="phase-badge">1단계 · 맨손 물물교환기</span>
+            <span id="hud-job" class="job-badge">🏢 직장인</span>
+            <span id="hud-mult" class="multiplier-badge">×1.0</span>
+          </div>
+          <div class="hud-value-line">
+            <span id="stat-networth" class="hud-networth">100원</span>
+            <div class="hud-sub-vals">
+              <span>💵 <strong id="stat-cash">0원</strong></span>
+              <span>📦 <strong id="stat-inv-val">100원</strong> (<span id="stat-inv-count">1</span>/10)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-chart-box" title="턴별 총 자산 변화 그래프">
+          <div class="chart-label">📈 자산 추이</div>
+          <svg id="sparkline-svg" class="sparkline-svg" viewBox="0 0 140 42" preserveAspectRatio="none"></svg>
+        </div>
+
+        <div class="hud-right-box">
+          <div class="hud-trend-mini">
+            <span id="trend-badge">🌤️</span>
+            <div>
+              <strong id="trend-title">평온한 동네 장터</strong>
+              <span id="trend-desc">계절 시세 반영 중</span>
+            </div>
+          </div>
+          <button id="btn-next-day" class="btn btn-dark next-day-cta">
+            🌙 다음 날
+          </button>
+        </div>
+      </div>
+
+      <!-- 최신 로그 1줄 티커 (80억분의 1 감성) -->
+      <div id="latest-ticker" class="latest-ticker">
+        <span class="ticker-dot">●</span>
+        <span id="ticker-text">📎 빨간 클립(100원)으로 당근 챌린지를 시작했습니다!</span>
+      </div>
+
+      <!-- 상황별 1줄 수익 전략 코치 -->
+      <div id="coach-bar" class="coach-bar">
+        <span id="coach-text">💡 팁: 현금이 없을 땐 저렴한 매물에 [물물교환]을 걸어 가치를 점프시켜 보세요!</span>
+      </div>
+
+      <!-- 🎯 진행형 퀘스트 / 동네 의뢰 보드 -->
+      <div id="quest-strip" class="quest-strip"></div>
+
+      <!-- 매너온도 이용제한 경고 배너 -->
+      <div id="suspend-banner" class="suspend-banner hidden">
+        <div>
+          <strong>🚨 매너온도 30.0°C 미만 — 거래 이용 제한!</strong>
+          <span>이웃 신뢰가 바닥났습니다. 동네 봉사 활동으로 매너온도를 복구해야 거래할 수 있습니다.</span>
+        </div>
+        <button id="btn-recover-temp" class="btn btn-primary btn-sm">🧹 동네 봉사로 복구 (⚡2)</button>
+      </div>
+    </section>
+
+    <!-- 메인 2컬럼 레이아웃 (좌: 80억분의 1 스타일 실시간 피드 / 우: 당근 액션 패널) -->
+    <main class="workspace">
+      <!-- 왼쪽: 실시간 거래 피드 (항상 보이는 스토리 로그) -->
+      <section id="pane-feed" class="feed-pane mobile-pane">
+        <div class="pane-head">
+          <h2>📰 실시간 당근 피드</h2>
+          <div class="mini-stat-pills">
+            <span title="안목">👁️ <strong id="pill-eye">1</strong></span>
+            <span title="협상력">🗣️ <strong id="pill-nego">1</strong></span>
+            <span title="운">🍀 <strong id="pill-luck">1</strong></span>
+            <span id="pill-police-wrap" class="police-pill hidden" title="수사 중인 사기 신고">🚔 <strong id="pill-police">0</strong></span>
+          </div>
+        </div>
+
+        <div id="live-feed" class="live-feed"></div>
+      </section>
+
+      <!-- 오른쪽: 액션 패널 (매물 / 창고·조합 / 동네·단골·훈련) -->
+      <section class="action-pane">
+        <nav class="desktop-tabs">
+          <button class="tab-btn active" data-tab="market">🥕 동네 매물 <span id="badge-market" class="tab-badge">0</span></button>
+          <button class="tab-btn" data-tab="inventory">📦 창고·조합 <span id="badge-inv" class="tab-badge">1</span></button>
+          <button class="tab-btn" data-tab="life">💼 알바·동네생활</button>
+          <button class="tab-btn" data-tab="growth">👥 동네·단골</button>
+        </nav>
+
+        <!-- 탭 1: 동네 매물 -->
+        <div id="tab-market" class="tab-panel active">
+          <div class="panel-header">
+            <div>
+              <h3>오늘의 동네 매물</h3>
+              <span class="panel-sub" id="season-hint">🌸 봄: 디지털/가전 시세 +18%</span>
+            </div>
+            <button id="btn-refresh-market" class="btn btn-outline btn-sm">🔄 새로고침 (⚡1)</button>
+          </div>
+          <div id="market-list" class="card-list"></div>
+        </div>
+
+        <!-- 탭 2: 창고 & 부품 조합 -->
+        <div id="tab-inventory" class="tab-panel">
+          <div id="craft-section" class="craft-box hidden">
+            <div class="craft-title">🧩 세트 조합 가능!</div>
+            <div id="craft-list" class="craft-list"></div>
+          </div>
+
+          <div class="panel-header">
+            <h3>내 창고 (<span id="inv-count-head">1</span>/10)</h3>
+            <span class="panel-sub">광택·감정·판매·물물교환 역제안</span>
+          </div>
+          <div id="inventory-list" class="card-list"></div>
+        </div>
+
+        <!-- 탭 3: 당근 알바 & 동네생활 -->
+        <div id="tab-life" class="tab-panel">
+          <div class="growth-block">
+            <h3>💼 오늘의 당근 알바</h3>
+            <p class="panel-sub" style="margin-bottom:10px;">거래 종잣돈을 모으고 뜻밖의 팁·스탯·매너온도를 챙기세요.</p>
+            <div id="alba-list" class="contacts-list"></div>
+          </div>
+
+          <div class="growth-block">
+            <h3>🏘️ 동네생활 · 모임</h3>
+            <p class="panel-sub" style="margin-bottom:10px;">이웃과 소통하고 실종 반려동물 수색·사기 제보로 신뢰를 쌓으세요.</p>
+            <div id="community-list" class="contacts-list"></div>
+          </div>
+        </div>
+
+        <!-- 탭 4: 동네·단골·훈련 -->
+        <div id="tab-growth" class="tab-panel">
+          <div class="growth-block">
+            <h3>📚 거래 역량 훈련 (⚡1)</h3>
+            <div class="train-grid">
+              <div class="train-item">
+                <div class="train-top"><span>👁️ 안목</span><strong id="train-eye-lv">Lv.1</strong></div>
+                <p>시세 정확도 & 사기 간파</p>
+                <button class="btn btn-outline btn-xs btn-full" data-train="eye">시세 공부</button>
+              </div>
+              <div class="train-item">
+                <div class="train-top"><span>🗣️ 협상력</span><strong id="train-nego-lv">Lv.1</strong></div>
+                <p>네고·물물교환·판매가 UP</p>
+                <button class="btn btn-outline btn-xs btn-full" data-train="nego">화술 연습</button>
+              </div>
+              <div class="train-item">
+                <div class="train-top"><span>🍀 운</span><strong id="train-luck-lv">Lv.1</strong></div>
+                <p>급처 매물·진품·귀인 확률</p>
+                <button class="btn btn-outline btn-xs btn-full" data-train="luck">동네 산책</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="growth-block">
+            <h3>🤝 동네 단골 인맥</h3>
+            <div id="contacts-list" class="contacts-list"></div>
+          </div>
+
+          <div class="growth-block">
+            <h3>🚚 활동 동네 확장</h3>
+            <div id="neighborhood-list" class="hood-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 모바일 하단 네비게이션 -->
+    <nav class="mobile-bottom-nav">
+      <button class="m-nav-btn active" data-mtab="market">
+        <span class="m-icon">🥕</span>
+        <span class="m-label">매물</span>
+      </button>
+      <button class="m-nav-btn" data-mtab="inventory">
+        <span class="m-icon">📦</span>
+        <span class="m-label">창고</span>
+        <span id="m-badge-inv" class="m-badge">1</span>
+      </button>
+      <button class="m-nav-btn" data-mtab="life">
+        <span class="m-icon">💼</span>
+        <span class="m-label">알바·생활</span>
+      </button>
+      <button class="m-nav-btn" data-mtab="feed">
+        <span class="m-icon">📰</span>
+        <span class="m-label">피드</span>
+      </button>
+      <button class="m-nav-btn" data-mtab="growth">
+        <span class="m-icon">👥</span>
+        <span class="m-label">동네</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 당근 채팅방 모달 (구매 · 거래방식 선택 · 네고 · 물물교환 · 판매) -->
+  <div id="chat-modal" class="modal-backdrop hidden">
+    <div class="modal-sheet chat-sheet">
+      <div class="chat-header">
+        <div class="chat-partner">
+          <span id="chat-avatar" class="chat-avatar">😎</span>
+          <div>
+            <div class="chat-name-row">
+              <strong id="chat-partner-name">쿨거래 아저씨</strong>
+              <span id="chat-partner-temp" class="chat-temp">48.2°C</span>
+            </div>
+            <div id="chat-partner-sub" class="chat-sub">관악구 신림동 · 판매자</div>
+          </div>
+        </div>
+        <button id="btn-close-chat" class="icon-btn">✕</button>
+      </div>
+
+      <div id="chat-affinity-bar" class="chat-affinity-bar">
+        <div class="affinity-top">
+          <span id="affinity-label">💛 상대 기분 · 호감도</span>
+          <strong id="affinity-val">50% (보통)</strong>
+        </div>
+        <div class="affinity-track">
+          <div id="affinity-fill" class="affinity-fill" style="width: 50%;"></div>
+        </div>
+      </div>
+
+      <div id="chat-item-strip" class="chat-item-strip"></div>
+      <div id="chat-messages" class="chat-messages"></div>
+      <div id="chat-actions" class="chat-actions"></div>
+    </div>
+  </div>
+
+  <!-- 돌발 이벤트 / 사기 대응 모달 -->
+  <div id="event-modal" class="modal-backdrop hidden">
+    <div class="modal-sheet event-sheet">
+      <div id="event-badge" class="event-badge">⚡ 동네 돌발 이벤트</div>
+      <h2 id="event-title" class="event-title">이벤트 제목</h2>
+      <p id="event-desc" class="event-desc">이벤트 설명</p>
+      <div id="event-choices" class="event-choices"></div>
+    </div>
+  </div>
+
+  <!-- 챌린지 종료 리포트 모달 -->
+  <div id="summary-modal" class="modal-backdrop hidden">
+    <div class="modal-sheet summary-sheet">
+      <div id="summary-rank-badge" class="rank-badge">S</div>
+      <h2 id="summary-title" class="summary-title">챌린지 종료 리포트</h2>
+      <p id="summary-desc" class="summary-desc">설명</p>
+
+      <div class="summary-box">
+        <div class="summary-row">
+          <span>최종 총 자산</span>
+          <strong id="sum-networth" class="accent-text">0원</strong>
+        </div>
+        <div class="summary-row">
+          <span>시작 대비 수익 배율</span>
+          <strong id="sum-mult">×1.0</strong>
+        </div>
+        <div class="summary-row">
+          <span>총 활동 기간</span>
+          <strong id="sum-days">1일</strong>
+        </div>
+        <div class="summary-row">
+          <span>최종 매너온도</span>
+          <strong id="sum-temp">36.5°C</strong>
+        </div>
+        <div class="summary-row">
+          <span>총 거래 / 물물교환 / 조합</span>
+          <strong id="sum-trades">0 / 0 / 0</strong>
+        </div>
+        <div class="summary-row">
+          <span>사기 피해 / 경찰 회수</span>
+          <strong id="sum-scam">0회 / 0회</strong>
+        </div>
+        <div class="summary-row">
+          <span>수집 도감</span>
+          <strong id="sum-collection">1 / 40</strong>
+        </div>
+      </div>
+
+      <div class="summary-btns">
+        <button id="btn-copy-summary" class="btn btn-outline btn-full">📋 커뮤니티·방송 공유용 결과 복사</button>
+        <button id="btn-confirm-end" class="btn btn-primary btn-full">🏁 기록 저장하고 새 챌린지 시작</button>
+        <button id="btn-cancel-end" class="btn btn-secondary btn-full">계속 거래하기</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <div id="fx-banner" class="fx-banner hidden"></div>
+
+  <script src="data.js?v=7"></script>
+  <script src="game.js?v=7"></script>
+</body>
+</html>

@@ -1,0 +1,2737 @@
+// 당근 시뮬레이터 v2 — 단계 진화형 경영·시뮬레이션 엔진
+
+const SAVE_KEY = 'daangn_sim_v2';
+const HOF_KEY = 'daangn_sim_hof_v2';
+const MAX_INVENTORY = 10;
+const DAYS_PER_SEASON = 15;
+
+let state = null;
+let selectedStartMode = 'clip';
+let selectedMaxTurns = 30;
+let activeChat = null;
+
+// 유틸리티
+const rand = (min, max) => Math.random() * (max - min) + min;
+const randInt = (min, max) => Math.floor(rand(min, max + 1));
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const uid = () => Math.random().toString(36).slice(2, 9);
+
+function formatWon(n) {
+  const num = Math.round(n);
+  if (Math.abs(num) >= 100000000) {
+    const eok = Math.floor(Math.abs(num) / 100000000);
+    const man = Math.floor((Math.abs(num) % 100000000) / 10000);
+    const sign = num < 0 ? '-' : '';
+    return man > 0 ? `${sign}${eok}억 ${man.toLocaleString()}만원` : `${sign}${eok}억원`;
+  }
+  if (Math.abs(num) >= 1000000) {
+    const man = Math.floor(Math.abs(num) / 10000);
+    return `${num < 0 ? '-' : ''}${man.toLocaleString()}만원`;
+  }
+  return `${num.toLocaleString()}원`;
+}
+
+function roundPrice(price) {
+  if (price < 1000) return Math.max(100, Math.round(price / 50) * 50);
+  if (price < 10000) return Math.round(price / 500) * 500;
+  if (price < 100000) return Math.round(price / 1000) * 1000;
+  if (price < 1000000) return Math.round(price / 10000) * 10000;
+  if (price < 10000000) return Math.round(price / 100000) * 100000;
+  return Math.round(price / 1000000) * 1000000;
+}
+
+function getSeasonInfo(day) {
+  const zero = day - 1;
+  const year = Math.floor(zero / (DAYS_PER_SEASON * 4)) + 1;
+  const seasonIdx = Math.floor((zero % (DAYS_PER_SEASON * 4)) / DAYS_PER_SEASON);
+  const seasonDay = (zero % DAYS_PER_SEASON) + 1;
+  return { year, season: SEASONS[seasonIdx], seasonDay };
+}
+
+function getTrendMultiplier(cat) {
+  let mult = 1.0;
+  if (!state) return mult;
+  const { season } = getSeasonInfo(state.day);
+  if (season.hotCat === cat) mult *= season.bonus;
+  if (state.trend && (state.trend.cat === 'ALL' || state.trend.cat === cat)) {
+    mult *= state.trend.mult;
+  }
+  return mult;
+}
+
+function getItemCurrentValue(invItem) {
+  return Math.max(50, Math.round(invItem.realValue * getTrendMultiplier(invItem.cat)));
+}
+
+function getNetWorth() {
+  if (!state) return 0;
+  const invTotal = state.inventory.reduce((s, it) => s + getItemCurrentValue(it), 0);
+  return state.cash + invTotal;
+}
+
+function getCurrentPhase(netWorth = getNetWorth()) {
+  let cur = PHASES[0];
+  for (const p of PHASES) {
+    if (netWorth >= p.min) cur = p;
+  }
+  return cur;
+}
+
+function getCurrentNeighborhood() {
+  return NEIGHBORHOODS.find((h) => h.id === state.neighborhoodId) || NEIGHBORHOODS[0];
+}
+
+function hasContact(contactId) {
+  return state && state.unlockedContacts.includes(contactId);
+}
+
+function isSuspended() {
+  return state && state.temp < 30.0;
+}
+
+function showToast(msg, type = '') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.2s ease';
+    setTimeout(() => el.remove(), 220);
+  }, 2300);
+}
+
+// 대형 잭팟 / 쪽박 도파민 팝업 & 화면 흔들림
+function triggerFxBanner(text, type = 'jackpot') {
+  const el = document.getElementById('fx-banner');
+  if (!el) return;
+  el.textContent = text;
+  el.className = `fx-banner ${type}`;
+  if (type === 'disaster') {
+    document.body.classList.remove('shake-screen');
+    void document.body.offsetWidth;
+    document.body.classList.add('shake-screen');
+  }
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, 1900);
+}
+
+function pulseNetWorth() {
+  const el = document.getElementById('stat-networth');
+  if (!el) return;
+  el.classList.remove('networth-pop');
+  void el.offsetWidth;
+  el.classList.add('networth-pop');
+}
+
+function getFeverMultiplier() {
+  return 1.0;
+}
+
+// 실시간 피드 기록 추가
+function pushFeed(text, type = 'normal', delta = null) {
+  const { year, season } = getSeasonInfo(state.day);
+  state.feed.unshift({
+    id: uid(),
+    dayLabel: `Turn ${state.day} · ${year}년차 ${season.icon}${season.name}`,
+    text,
+    type, // 'good' | 'bad' | 'event' | 'craft' | 'normal'
+    delta,
+  });
+  if (state.feed.length > 100) state.feed.pop();
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  } catch (e) {}
+}
+
+function loadSavedState() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function loadHof() {
+  try {
+    const raw = localStorage.getItem(HOF_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveHof(netWorth, rank, days) {
+  const prev = loadHof();
+  if (!prev || netWorth > prev.netWorth) {
+    try {
+      localStorage.setItem(HOF_KEY, JSON.stringify({ netWorth, rank, days }));
+    } catch (e) {}
+  }
+}
+
+function createNewState(mode) {
+  const clip = ITEMS_DB.find((i) => i.id === 'clip');
+  const startInv =
+    mode === 'clip'
+      ? [
+          {
+            uid: uid(),
+            id: clip.id,
+            name: clip.name,
+            emoji: clip.emoji,
+            tier: clip.tier,
+            cat: clip.cat,
+            realValue: 100,
+            boughtPrice: 100,
+            polished: true,
+            needsAppraisal: false,
+            isScam: false,
+            note: '운명의 첫 물건',
+          },
+        ]
+      : [];
+
+  return {
+    day: 1,
+    maxTurns: selectedMaxTurns,
+    extended: false,
+    job: '직장인',
+    startBase: mode === 'clip' ? 100 : 1000,
+    cash: mode === 'clip' ? 0 : 1000,
+    energy: 4,
+    maxEnergy: 4,
+    temp: 36.5,
+    phaseId: 1,
+    stats: { eye: 1, nego: 1, luck: 1 },
+    neighborhoodId: 'sillim',
+    trend: MARKET_TRENDS[0],
+    inventory: startInv,
+    listings: [],
+    discoveredIds: mode === 'clip' ? ['clip'] : [],
+    unlockedContacts: [],
+    policeCases: [], // { id, itemName, lostAmount, resolveDay }
+    tradesCount: 0,
+    bartersCount: 0,
+    craftsCount: 0,
+    albaCount: 0,
+    negoSuccessCount: 0,
+    scamCount: 0,
+    recoveredCount: 0,
+    streak: 0,
+    bestProfit: 0,
+    claimedQuests: [],
+    midEventTurn: 0,
+    netWorthHistory: [mode === 'clip' ? 100 : 1000],
+    feed: [
+      {
+        id: uid(),
+        dayLabel: 'Turn 1 · 1년차 🌸봄',
+        text:
+          mode === 'clip'
+            ? '📎 빨간 클립(100원) 하나로 당근 챌린지를 시작했습니다! 물물교환이나 [💼 알바·동네생활]로 첫 종잣돈을 모아보세요.'
+            : '🪙 현금 1,000원으로 당근 챌린지를 시작했습니다! 동네 급매와 알바·동네생활로 자산을 키워보세요.',
+        type: 'event',
+        delta: null,
+      },
+    ],
+  };
+}
+
+// 단골 & 단계 승급 체크
+function checkMilestonesAndContacts() {
+  const nw = getNetWorth();
+  const phase = getCurrentPhase(nw);
+  if (phase.id > state.phaseId) {
+    state.phaseId = phase.id;
+    pushFeed(`🚀 단계 승급! [${phase.name}]에 진입했습니다 — ${phase.desc}`, 'event');
+    showToast(`🚀 ${phase.name} 진입!`, 'good');
+  }
+
+  CONTACTS_DB.forEach((c) => {
+    if (!state.unlockedContacts.includes(c.id) && c.check(state, nw)) {
+      state.unlockedContacts.push(c.id);
+      pushFeed(`🤝 새 단골 인맥 해금! [${c.emoji} ${c.name}] — ${c.perk}`, 'good');
+      showToast(`🤝 단골 [${c.name}] 합류!`, 'good');
+    }
+  });
+}
+
+// 매물 생성 (조합 부품 힌트 반영)
+function generateListings() {
+  const hood = getCurrentNeighborhood();
+  const netWorth = getNetWorth();
+  const listings = [];
+  const count = 6;
+
+  const normalItems = ITEMS_DB.filter((it) => !it.craftedOnly);
+  const hoodItems = normalItems.filter((it) => it.tier >= hood.minTier && it.tier <= hood.maxTier);
+  const affordablePool = normalItems.filter((it) => it.baseValue <= Math.max(5000, netWorth * 4.5));
+
+  // 내가 이미 조합 부품 1개 이상 가지고 있으면 나머지 부품이 뜰 확률 보너스!
+  const missingParts = [];
+  CRAFT_RECIPES.forEach((rec) => {
+    const ownedIds = state.inventory.map((i) => i.id);
+    const hasAny = rec.requires.some((id) => ownedIds.includes(id));
+    if (hasAny) {
+      rec.requires.forEach((id) => {
+        if (!ownedIds.includes(id)) {
+          const tpl = ITEMS_DB.find((x) => x.id === id);
+          if (tpl && tpl.baseValue <= Math.max(80000, netWorth * 5)) missingParts.push(tpl);
+        }
+      });
+    }
+  });
+
+  for (let i = 0; i < count; i++) {
+    let baseItem;
+    if (i === 0 && missingParts.length > 0 && Math.random() < 0.55) {
+      baseItem = pick(missingParts);
+    } else if (i < 2 && affordablePool.length > 0) {
+      baseItem = pick(affordablePool);
+    } else if (i === 2 && netWorth < 25000) {
+      const jumpPool = normalItems.filter(
+        (it) => it.baseValue >= Math.max(500, netWorth * 1.5) && it.baseValue <= Math.max(15000, netWorth * 8)
+      );
+      baseItem = jumpPool.length > 0 ? pick(jumpPool) : pick(hoodItems);
+    } else {
+      const nearPool = hoodItems.filter((it) => it.baseValue <= Math.max(40000, netWorth * 6));
+      baseItem = nearPool.length > 0 && Math.random() < 0.78 ? pick(nearPool) : pick(hoodItems);
+    }
+
+    const luckBonus = state.stats.luck * 0.02 + (hasContact('vvip_broker') ? 0.06 : 0);
+    const roll = Math.random();
+    let trait;
+    if (roll < 0.13 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'urgent_gem');
+    else if (roll < 0.25 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'mint');
+    else if (roll < 0.37) trait = LISTING_TRAITS.find((t) => t.id === 'dirty');
+    else if (roll < 0.47) trait = LISTING_TRAITS.find((t) => t.id === 'mystery_vintage');
+    else if (roll < 0.56 && i >= 2) trait = LISTING_TRAITS.find((t) => t.id === 'scam_brick');
+    else if (roll < 0.64 && i >= 2) trait = LISTING_TRAITS.find((t) => t.id === 'scam_defect');
+    else if (roll < 0.74) trait = LISTING_TRAITS.find((t) => t.id === 'overpriced');
+    else trait = LISTING_TRAITS.find((t) => t.id === 'normal');
+
+    const persona = pick(PERSONAS);
+    const sellerTemp = Number(rand(persona.tempRange[0], persona.tempRange[1]).toFixed(1));
+    const trendMult = getTrendMultiplier(baseItem.cat);
+    const variance = rand(0.92, 1.08);
+
+    let realValue = Math.round(baseItem.baseValue * trait.realValueMult * variance);
+    let isGenuineMystery = true;
+    if (trait.needsAppraisal) {
+      const genChance = clamp(
+        0.55 + state.stats.luck * 0.03 + (hasContact('appraiser_lee') ? 0.12 : 0),
+        0.5,
+        0.9
+      );
+      isGenuineMystery = Math.random() < genChance;
+      realValue = isGenuineMystery
+        ? Math.round(baseItem.baseValue * rand(1.5, 2.25))
+        : Math.round(baseItem.baseValue * rand(0.18, 0.35));
+    }
+
+    const askPrice = roundPrice(baseItem.baseValue * trait.askMult * trendMult * rand(0.94, 1.06));
+
+    listings.push({
+      uid: uid(),
+      id: baseItem.id,
+      name: baseItem.name,
+      emoji: baseItem.emoji,
+      tier: baseItem.tier,
+      cat: baseItem.cat,
+      isPart: !!baseItem.isPart,
+      baseValue: baseItem.baseValue,
+      realValue,
+      askPrice: Math.max(100, askPrice),
+      trait,
+      isGenuineMystery,
+      persona,
+      sellerTemp,
+      minutesAgo: randInt(1, 55),
+      sold: false,
+      blocked: false,
+    });
+  }
+
+  // 40% 확률로 당근 찐 도파민! [⚡ 방금 올라온 1초 컷 급처 / 선착순 무료나눔] 등장!
+  if (Math.random() < 0.4) {
+    const isFree = Math.random() < 0.45;
+    const flashPool = isFree
+      ? normalItems.filter((i) => i.tier <= Math.min(3, hood.maxTier))
+      : hoodItems.filter((i) => i.baseValue <= Math.max(25000, netWorth * 2.5));
+    const flashItem = flashPool.length > 0 ? pick(flashPool) : pick(affordablePool);
+    const flashAsk = isFree ? 0 : Math.max(100, roundPrice(flashItem.baseValue * rand(0.32, 0.48)));
+
+    listings.unshift({
+      uid: uid(),
+      id: flashItem.id,
+      name: flashItem.name,
+      emoji: flashItem.emoji,
+      tier: flashItem.tier,
+      cat: flashItem.cat,
+      isPart: !!flashItem.isPart,
+      isFlashDeal: true,
+      baseValue: flashItem.baseValue,
+      realValue: Math.round(flashItem.baseValue * rand(1.05, 1.25)),
+      askPrice: flashAsk,
+      trait: {
+        id: 'flash_deal',
+        label: isFree ? '🎁 선착순 무료나눔' : '⚡ 방금 뜬 초급처!',
+        clue: isFree
+          ? '이민 가기 전에 선착순 1분께 무료나눔합니다!! 바로 오실 분!'
+          : '10분 안에 바로 가져가실 분만! 이 가격에 다시 안 나옵니다!!',
+        scamType: null,
+        needsAppraisal: false,
+      },
+      isGenuineMystery: true,
+      persona: pick(PERSONAS),
+      sellerTemp: 52.4,
+      minutesAgo: 1,
+      sold: false,
+      blocked: false,
+    });
+  }
+
+  state.listings = listings;
+}
+
+function getAppraisalHint(listing) {
+  const eyePower = state.stats.eye + (hasContact('appraiser_lee') ? 1 : 0);
+  if (listing.trait.scamType && (eyePower >= 3 || Math.random() < eyePower * 0.25)) {
+    return {
+      text:
+        listing.trait.scamType === 'brick'
+          ? '⚠️ 선입금 택배 사기 의심! (직거래/안전결제 권장)'
+          : '⚠️ 침수·하자 숨김 의심 매물!',
+      badge: '⚠️ 사기 주의',
+      badgeCls: 'bad',
+      cls: 'warn',
+    };
+  }
+  if (listing.trait.needsAppraisal) {
+    return {
+      text: '🔍 진품 여부 미확인 (구매 후 감정 시 대박/쪽박)',
+      badge: '🔍 감정 도박',
+      badgeCls: 'ok',
+      cls: 'mystery',
+    };
+  }
+
+  const trendVal = listing.realValue * getTrendMultiplier(listing.cat);
+  const marginError = clamp(0.24 - eyePower * 0.04, 0.05, 0.22);
+  const estLow = roundPrice(trendVal * (1 - marginError));
+  const estHigh = roundPrice(trendVal * (1 + marginError));
+  const diffPct = Math.round(((trendVal - listing.askPrice) / Math.max(100, trendVal)) * 100);
+
+  let badge = '';
+  let badgeCls = 'ok';
+  if (diffPct >= 18) {
+    badge = `🔥 꿀매물 (시세 대비 ~${diffPct}% 저렴)`;
+    badgeCls = 'great';
+  } else if (diffPct >= 5) {
+    badge = `✨ 시세보다 ~${diffPct}% 저렴`;
+    badgeCls = 'ok';
+  } else if (diffPct <= -10) {
+    badge = `💸 시세보다 +${Math.abs(diffPct)}% 비쌈`;
+    badgeCls = 'bad';
+  } else {
+    badge = '⚖️ 적정 시세 (네고 추천)';
+    badgeCls = 'ok';
+  }
+
+  return {
+    text: `👁️ 추정 시세: ${formatWon(estLow)} ~ ${formatWon(estHigh)}`,
+    badge,
+    badgeCls,
+    cls: 'normal',
+  };
+}
+
+function getCoachTip() {
+  if (!state) return '';
+  if (isSuspended()) {
+    return '🚨 매너온도가 30°C 미만입니다. 상단 [동네 봉사로 복구]를 눌러 거래 제한을 해제하세요!';
+  }
+  const crafts = getAvailableCrafts();
+  if (crafts.length > 0) {
+    return `🧩 창고에서 [${crafts[0].name}] 조합이 가능합니다! 합쳐서 팔면 수익이 크게 뜁니다.`;
+  }
+  const unpolished = state.inventory.find((i) => !i.polished);
+  if (unpolished) {
+    return `✨ 창고의 [${unpolished.name}]을 먼저 [광택·손질]하면 가치가 +30~45% 뛰어 수익이 극대화됩니다!`;
+  }
+  const unappraised = state.inventory.find((i) => i.needsAppraisal);
+  if (unappraised) {
+    return `🔍 창고의 [${unappraised.name}]을 감정해서 진품 여부를 확인해 보세요!`;
+  }
+  if (state.cash < 500 && state.inventory.length > 0) {
+    return '💡 현금이 부족할 땐 저렴한 매물 채팅방에서 [물물교환]을 걸어보세요! (성공률 표시 · 거절돼도 체력 소모 없음)';
+  }
+  const hotItem = state.inventory.find((i) => getTrendMultiplier(i.cat) >= 1.15);
+  if (hotItem) {
+    return `📈 지금 [${hotItem.name}] 시세가 급등 중입니다! 창고에서 팔아 차익을 실현해 보세요.`;
+  }
+  return '💡 수익 공식: [🔥 꿀매물]을 네고로 더 깎아 구매 → 광택/조합/시세 상승 시 판매하면 빠르게 불어납니다!';
+}
+
+function calcBarterOffer(myItem, listing, targetPrice) {
+  const myVal = getItemCurrentValue(myItem);
+  let cashAdd = 0;
+  if (myVal < targetPrice && state.cash > 0) {
+    cashAdd = Math.min(state.cash, Math.round((targetPrice - myVal) * 0.55));
+  }
+  const offeredPower = myVal + cashAdd;
+  const ratio = offeredPower / Math.max(100, targetPrice);
+  const lowTierBoost = targetPrice <= 5000 ? 0.45 : targetPrice <= 30000 ? 0.25 : 0.08;
+  const contactBoost = hasContact('barter_pd') ? 0.1 : 0;
+  const affinityBoost = activeChat && activeChat.mode === 'buy' ? ((activeChat.affinity || 50) - 50) * 0.006 : 0;
+  const statBoost = state.stats.nego * 0.05 + state.stats.luck * 0.03 + (state.temp - 36.5) * 0.008 + contactBoost + affinityBoost;
+  const openness = listing.persona.barterOpenness;
+
+  let chance;
+  if (ratio >= 0.95) chance = clamp(0.78 + openness * 0.18 + statBoost, 0.55, 0.96);
+  else if (ratio >= 0.45) chance = clamp(ratio * 0.72 + openness * 0.25 + lowTierBoost + statBoost - 0.1, 0.18, 0.92);
+  else if (targetPrice <= 5000 && ratio >= 0.02) chance = clamp(0.52 + openness * 0.28 + statBoost, 0.35, 0.9);
+  else chance = clamp(ratio * 0.48 + statBoost * 0.5, 0.05, 0.38);
+
+  return { cashAdd, offeredPower, chance };
+}
+
+function consumeEnergy(cost = 1) {
+  if (state.energy < cost) {
+    showToast('오늘 체력을 다 썼어요! [다음 날]을 눌러 휴식하세요 🌙', 'bad');
+    return false;
+  }
+  state.energy -= cost;
+  return true;
+}
+
+// =========================================
+// 다음 날 (계절 전환 + 경찰서 회수 + 돌발 이벤트)
+// =========================================
+function nextDay() {
+  const prevSeason = getSeasonInfo(state.day).season.id;
+  state.day += 1;
+  state.energy = state.maxEnergy;
+
+  if (!state.netWorthHistory) state.netWorthHistory = [state.startBase || 100];
+  state.netWorthHistory.push(getNetWorth());
+  if (state.netWorthHistory.length > 30) state.netWorthHistory.shift();
+
+  const { year, season } = getSeasonInfo(state.day);
+  if (season.id !== prevSeason) {
+    pushFeed(`${season.icon} ${year}년차 ${season.name}이 시작되었습니다! ${season.desc}`, 'event');
+  }
+
+  state.trend = Math.random() < 0.35 ? MARKET_TRENDS[0] : pick(MARKET_TRENDS.slice(1));
+  generateListings();
+
+  // 경찰서 사기 신고 처리 체크
+  const resolved = state.policeCases.filter((c) => state.day >= c.resolveDay);
+  if (resolved.length > 0) {
+    state.policeCases = state.policeCases.filter((c) => state.day < c.resolveDay);
+    resolved.forEach((c) => {
+      const catchChance = clamp(0.55 + state.stats.luck * 0.04, 0.5, 0.88);
+      if (Math.random() < catchChance) {
+        const recovered = roundPrice(c.lostAmount * rand(0.65, 1.0));
+        state.cash += recovered;
+        state.recoveredCount += 1;
+        pushFeed(
+          `🚔 경찰서 연락! [${c.itemName}] 사기범 검거 성공 — 피해금 ${formatWon(recovered)} 환급!`,
+          'good',
+          recovered
+        );
+        showToast(`🚔 사기범 검거! ${formatWon(recovered)} 회수!`, 'good');
+      } else {
+        pushFeed(`🚔 경찰서 통보: [${c.itemName}] 사기범이 대포통장이라 추적이 종료되었습니다...`, 'bad');
+        showToast(`🚔 [${c.itemName}] 사기 수사 미결 종료...`, 'bad');
+      }
+    });
+  }
+
+  // 선택한 챌린지 기간 종료 체크!
+  if (state.maxTurns && state.day > state.maxTurns && !state.extended) {
+    saveState();
+    renderAll();
+    openEndChallengeModal(true);
+    return;
+  }
+
+  // 돌발 이벤트 (58% 확률 — 직장·이사·당근 이벤트 포함!)
+  if (Math.random() < 0.58) {
+    triggerRandomEvent();
+  } else {
+    showToast(`☀️ Turn ${state.day} 시작! 새로운 동네 매물이 올라왔어요.`);
+  }
+
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+}
+
+// =========================================
+// 구매 채팅방 (거래 방식 선택 + 네고 + 물물교환)
+// =========================================
+function openBuyChat(listingUid) {
+  if (isSuspended()) {
+    showToast('🚨 매너온도 이용 제한 중! 상단에서 동네 봉사로 복구하세요.', 'bad');
+    return;
+  }
+  const listing = state.listings.find((l) => l.uid === listingUid);
+  if (!listing || listing.sold || listing.blocked) return;
+
+  const startAffinity = clamp(45 + Math.round((state.temp - 36.5) * 0.8), 25, 70);
+  activeChat = {
+    mode: 'buy',
+    listing,
+    currentPrice: listing.askPrice,
+    tradeMethod: 'direct', // 'direct' | 'parcel' | 'safe'
+    selectedBarterUid: state.inventory.length > 0 ? state.inventory[0].uid : null,
+    barterTriedUids: [],
+    affinity: startAffinity,
+    vnStage: 0,
+    affinityDiscountApplied: false,
+    negoTries: 0,
+    closed: false,
+    messages: [
+      { who: 'system', text: `${listing.persona.name}님과의 당근 채팅이 시작되었습니다. 대화로 호감도를 높여보세요!` },
+      { who: 'other', text: listing.persona.greeting },
+    ],
+  };
+
+  renderChatModal();
+  document.getElementById('chat-modal').classList.remove('hidden');
+}
+
+function setTradeMethod(method) {
+  if (!activeChat || activeChat.mode !== 'buy') return;
+  activeChat.tradeMethod = method;
+  renderChatModal();
+}
+
+function renderChatModal() {
+  if (!activeChat) return;
+  const isBuy = activeChat.mode === 'buy';
+  const partner = isBuy ? activeChat.listing.persona : activeChat.buyer;
+  const partnerTemp = isBuy ? activeChat.listing.sellerTemp : activeChat.buyerTemp;
+
+  document.getElementById('chat-avatar').textContent = partner.avatar;
+  document.getElementById('chat-partner-name').textContent = partner.name;
+  document.getElementById('chat-partner-temp').textContent = `${partnerTemp}°C`;
+  document.getElementById('chat-partner-sub').textContent = isBuy
+    ? `${getCurrentNeighborhood().name} · 판매자`
+    : `${getCurrentNeighborhood().name} · 구매 희망자`;
+
+  // 💘 미연시 호감도 바 렌더링
+  const affBar = document.getElementById('chat-affinity-bar');
+  if (isBuy && !activeChat.closed) {
+    affBar.classList.remove('hidden');
+    const aff = clamp(activeChat.affinity || 50, 0, 100);
+    const moodText =
+      aff >= 80 ? '😍 완전 호감! (파격 할인·교환 보너스)' : aff >= 60 ? '😊 호감' : aff >= 35 ? '😐 보통' : '😠 경계 중';
+    document.getElementById('affinity-val').textContent = `${aff}% · ${moodText}`;
+    const fill = document.getElementById('affinity-fill');
+    fill.style.width = `${aff}%`;
+    fill.className = `affinity-fill ${aff >= 75 ? 'high' : aff <= 30 ? 'low' : ''}`;
+  } else {
+    affBar.classList.add('hidden');
+  }
+
+  const strip = document.getElementById('chat-item-strip');
+  if (isBuy) {
+    const l = activeChat.listing;
+    strip.innerHTML = `
+      <span style="font-size:22px;">${l.emoji}</span>
+      <div style="flex:1;">
+        <strong>${l.name}</strong>
+        <div style="color:var(--carrot);font-weight:800;">제시가 ${formatWon(activeChat.currentPrice)}</div>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);">내 현금 ${formatWon(state.cash)}</div>
+    `;
+  } else {
+    const it = activeChat.invItem;
+    let profit = 0;
+    if (activeChat.offerType === 'barter' && activeChat.swapTemplate) {
+      profit = activeChat.swapTemplate.baseValue + activeChat.cashOffer - getItemCurrentValue(it);
+    } else {
+      profit = activeChat.cashOffer - it.boughtPrice;
+    }
+    const pSign = profit >= 0 ? '+' : '';
+    const pCls = profit >= 0 ? 'pos' : 'neg';
+    const pText = profit >= 0 ? `${pSign}${formatWon(profit)} 이득 🔥` : `${formatWon(profit)} 손해`;
+
+    strip.innerHTML = `
+      <span style="font-size:22px;">${it.emoji}</span>
+      <div style="flex:1;">
+        <strong>${it.name}</strong> <span style="font-size:11.5px;color:var(--text-muted);">(매입 ${formatWon(it.boughtPrice)})</span>
+        <div style="color:var(--green);font-weight:800;">
+          상대 제안: ${activeChat.offerSummary}
+          <span class="profit-tag ${pCls}">${pText}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  const msgBox = document.getElementById('chat-messages');
+  msgBox.innerHTML = activeChat.messages
+    .map((m) => `<div class="bubble-row ${m.who}"><div class="bubble">${m.text}</div></div>`)
+    .join('');
+  msgBox.scrollTop = msgBox.scrollHeight;
+
+  const actions = document.getElementById('chat-actions');
+  if (activeChat.closed) {
+    actions.innerHTML = `<button class="btn btn-dark btn-full" id="btn-chat-done">채팅방 나가기</button>`;
+    document.getElementById('btn-chat-done').onclick = closeChatModal;
+    return;
+  }
+
+  if (isBuy) {
+    const method = activeChat.tradeMethod;
+    const fee = method === 'safe' ? Math.max(100, Math.round(activeChat.currentPrice * 0.035)) : 0;
+    const totalCost = activeChat.currentPrice + fee;
+    const canAfford = state.cash >= totalCost;
+    const invFull = state.inventory.length >= MAX_INVENTORY;
+    const mildPrice = roundPrice(activeChat.currentPrice * 0.85);
+    const boldPrice = roundPrice(activeChat.currentPrice * 0.55);
+
+    let barterHtml = '';
+    if (state.inventory.length > 0) {
+      if (!activeChat.selectedBarterUid || !state.inventory.some((i) => i.uid === activeChat.selectedBarterUid)) {
+        activeChat.selectedBarterUid = state.inventory[0].uid;
+      }
+      const selItem = state.inventory.find((i) => i.uid === activeChat.selectedBarterUid) || state.inventory[0];
+      const { cashAdd, chance } = calcBarterOffer(selItem, activeChat.listing, activeChat.currentPrice);
+      const pct = Math.round(chance * 100);
+      const alreadyTried = activeChat.barterTriedUids.includes(selItem.uid);
+
+      const opts = state.inventory
+        .map(
+          (it) =>
+            `<option value="${it.uid}" ${it.uid === selItem.uid ? 'selected' : ''}>${it.emoji} ${it.name} (${formatWon(getItemCurrentValue(it))})</option>`
+        )
+        .join('');
+      const extraCashText = cashAdd > 0 ? `+${formatWon(cashAdd)} ` : '';
+      barterHtml = `
+        <div class="barter-select-row">
+          <select id="barter-item-select" class="barter-select">${opts}</select>
+          <button class="btn btn-outline btn-sm" id="btn-propose-barter" ${alreadyTried ? 'disabled' : ''}>
+            ${alreadyTried ? '거절됨' : `🔄 교환 ${extraCashText}(${pct}%)`}
+          </button>
+        </div>
+      `;
+    }
+
+    const buyLabel = invFull
+      ? '창고가 가득 찼어요 (최대 10개)'
+      : method === 'direct'
+      ? `🤝 직거래로 구매 (${formatWon(totalCost)} · ⚡1)`
+      : method === 'parcel'
+      ? `📦 선입금 택배 구매 (${formatWon(totalCost)} · ⚡0)`
+      : `🛡️ 안전결제 구매 (${formatWon(totalCost)} · 수수료 포함)`;
+
+    // 💘 실제 당근 하단 추천 문구 칩 (미연시 대화 + 네고/후려치기 통합!)
+    const vnChips = activeChat.vnStage < VN_CHAT_STAGES.length ? VN_CHAT_STAGES[activeChat.vnStage] : [];
+    const chipBtnsHtml = [
+      ...vnChips.map(
+        (c) => `<button class="quick-chip" onclick="pickVnChoice('${c.id}')">${c.chip}</button>`
+      ),
+      `<button class="quick-chip nego-chip" id="btn-nego-mild" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>혹시 ${formatWon(mildPrice)} 가능할까요?</button>`,
+      `<button class="quick-chip nego-chip" id="btn-nego-bold" ${activeChat.negoTries >= 2 ? 'disabled' : ''}>${formatWon(boldPrice)}에 쿨거래 ㄱㄴ?</button>`,
+    ].join('');
+
+    actions.innerHTML = `
+      <div>
+        <div class="quick-chip-label">🥕 추천 문구</div>
+        <div class="quick-chip-bar">${chipBtnsHtml}</div>
+      </div>
+      <form id="chat-input-form" class="chat-input-form">
+        <input id="chat-free-input" class="chat-input" type="text" autocomplete="off"
+          placeholder="메시지 보내기 (예: ${formatWon(mildPrice)} 가능할까요?)" />
+        <button type="submit" class="chat-send-btn" title="전송">↑</button>
+      </form>
+      <div class="method-selector">
+        <button class="method-btn ${method === 'direct' ? 'active' : ''}" onclick="setTradeMethod('direct')">
+          🤝 직거래<span>⚡1 · 사기방어</span>
+        </button>
+        <button class="method-btn ${method === 'parcel' ? 'active' : ''}" onclick="setTradeMethod('parcel')">
+          📦 선입금 택배<span>⚡0 · 사기주의</span>
+        </button>
+        <button class="method-btn ${method === 'safe' ? 'active' : ''}" onclick="setTradeMethod('safe')">
+          🛡️ 안전결제<span>⚡0 · +3.5%</span>
+        </button>
+      </div>
+      <button class="btn btn-primary btn-full" id="btn-buy-now" ${!canAfford || invFull ? 'disabled' : ''}>
+        ${buyLabel}
+      </button>
+      ${barterHtml}
+    `;
+
+    document.getElementById('btn-buy-now').onclick = executeCashBuy;
+    document.getElementById('btn-nego-mild').onclick = () => attemptNego(0.15, 'mild');
+    document.getElementById('btn-nego-bold').onclick = () => attemptNego(0.45, 'bold');
+    document.getElementById('chat-input-form').onsubmit = (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-free-input');
+      const txt = input.value.trim();
+      if (!txt) return;
+      input.value = '';
+      handleFreeTextChat(txt);
+    };
+    const bSel = document.getElementById('barter-item-select');
+    if (bSel) {
+      bSel.onchange = () => {
+        activeChat.selectedBarterUid = bSel.value;
+        renderChatModal();
+      };
+    }
+    const bBtn = document.getElementById('btn-propose-barter');
+    if (bBtn) bBtn.onclick = attemptBarterBuy;
+  } else {
+    // 판매 채팅방 (일반 판매 vs 🔥 입찰 전쟁!)
+    if (activeChat.isBiddingWar && !activeChat.bidBusted) {
+      const nextSuccessPct = Math.round(
+        clamp(0.68 - activeChat.bidRound * 0.16 + state.stats.nego * 0.03 + state.stats.luck * 0.02, 0.2, 0.85) * 100
+      );
+      actions.innerHTML = `
+        <div class="bidding-banner">
+          🔥 채팅 99+ 폭주! 입찰 전쟁 ${activeChat.bidRound + 1}라운드 — 지금 팔거나 더 끌어올리세요!
+        </div>
+        <button class="btn btn-primary btn-full" id="btn-sell-accept">
+          💰 지금 최고가(${formatWon(activeChat.cashOffer)})로 즉시 확정! (⚡1)
+        </button>
+        <button class="btn btn-dark btn-full" id="btn-bid-push">
+          🎰 욕심 더 부리기! 1.45배 경매 콜 (성공률 ${nextSuccessPct}% / 실패 시 반값 폭락!)
+        </button>
+      `;
+      document.getElementById('btn-sell-accept').onclick = acceptSellOffer;
+      document.getElementById('btn-bid-push').onclick = pushBiddingWar;
+    } else {
+      actions.innerHTML = `
+        <button class="btn btn-primary btn-full" id="btn-sell-accept">🤝 제안 수락하고 거래 완료 (⚡1)</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <button class="btn btn-outline btn-sm" id="btn-sell-counter" ${activeChat.countered ? 'disabled' : ''}>
+            🗣️ 조금 더 올려달라고 협상
+          </button>
+          <button class="btn btn-secondary btn-sm" id="btn-sell-next">
+            ⏭️ 끌올 · 다른 구매자 (⚡1)
+          </button>
+        </div>
+      `;
+      document.getElementById('btn-sell-accept').onclick = acceptSellOffer;
+      document.getElementById('btn-sell-counter').onclick = counterSellOffer;
+      document.getElementById('btn-sell-next').onclick = nextBuyerOffer;
+    }
+  }
+}
+
+function closeChatModal() {
+  const wasClosedCompleted = activeChat && activeChat.closed && state.tradesCount > 0;
+  activeChat = null;
+  document.getElementById('chat-modal').classList.add('hidden');
+  renderAll();
+  if (wasClosedCompleted) {
+    maybeTriggerMidTurnEvent();
+  }
+}
+
+// 💘 미연시 스타일 채팅 선택지 처리
+function pickVnChoice(choiceId) {
+  if (!activeChat || activeChat.mode !== 'buy' || activeChat.closed) return;
+  const stageChoices = VN_CHAT_STAGES[activeChat.vnStage];
+  if (!stageChoices) return;
+  const ch = stageChoices.find((c) => c.id === choiceId);
+  if (!ch) return;
+
+  const { listing } = activeChat;
+  const persona = listing.persona;
+
+  activeChat.messages.push({ who: 'me', text: ch.myText });
+
+  // 사기꾼에게 날카로운 질문을 던진 경우!
+  if (ch.isScamCheck && listing.trait.scamType) {
+    activeChat.affinity = clamp(activeChat.affinity - 20, 0, 100);
+    activeChat.vnStage += 1;
+    activeChat.messages.push({
+      who: 'other',
+      text: '어... 갑자기 회사에 급한 일이 생겨서요! 영수증은 없고 지금 바로 선입금해주시면 택배 보내드릴게요!!',
+    });
+    activeChat.messages.push({
+      who: 'system',
+      text: '🔍 대화로 사기 정황을 포착했습니다!! 선입금 택배는 절대 금물! (안목 +1)',
+    });
+    state.stats.eye += 1;
+    showToast('🔍 채팅으로 사기꾼의 허점을 간파했습니다! (안목 +1)', 'good');
+    saveState();
+    renderChatModal();
+    renderAll();
+    return;
+  }
+
+  // 성격별 호감도 변화 + 협상력 보정
+  const rawDelta = ch.delta[persona.id] ?? 10;
+  const negoAdj = rawDelta > 0 ? Math.round(state.stats.nego * 1.5) : 0;
+  const delta = rawDelta + negoAdj;
+  activeChat.affinity = clamp(activeChat.affinity + delta, 0, 100);
+  activeChat.vnStage += 1;
+
+  const replyText = ch.replies[persona.id] || '네, 알겠습니다.';
+  activeChat.messages.push({ who: 'other', text: replyText });
+  activeChat.messages.push({
+    who: 'system',
+    text: `${delta >= 0 ? '💖' : '💢'} 상대 호감도 ${delta >= 0 ? `+${delta}` : delta}% (현재 ${activeChat.affinity}%)`,
+  });
+
+  // 💢 호감도 바닥 → 차단!
+  if (activeChat.affinity <= 15) {
+    listing.blocked = true;
+    activeChat.closed = true;
+    state.temp = Number(clamp(state.temp - 1.0, 15, 99).toFixed(1));
+    activeChat.messages.push({ who: 'other', text: persona.angryMsg });
+    activeChat.messages.push({ who: 'system', text: '🚫 대화 분위기가 험악해져 차단당했습니다! (매너온도 -1.0°C)' });
+    pushFeed(`🚫 [${listing.name}] 채팅 중 말실수로 차단당했습니다. (매너온도 -1.0°C)`, 'bad');
+  } else if (activeChat.affinity >= 80 && !activeChat.affinityDiscountApplied && activeChat.currentPrice > 100) {
+    // 😍 호감도 80% 이상 달성! 파격 호감 할인 발동!
+    activeChat.affinityDiscountApplied = true;
+    state.negoSuccessCount = (state.negoSuccessCount || 0) + 1;
+    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * 0.74));
+    activeChat.currentPrice = discounted;
+    activeChat.messages.push({
+      who: 'other',
+      text: `이웃님이랑 대화하니까 기분이 너무 좋네요! 특별히 ${formatWon(discounted)}에 쿨하게 드릴게요 💕`,
+    });
+    activeChat.messages.push({
+      who: 'system',
+      text: `😍 호감도 MAX 보너스! 판매자가 먼저 가격을 ${formatWon(discounted)}로 낮춰줬습니다!`,
+    });
+    triggerFxBanner(`😍 호감도 대성공!! 파격 할인!`, 'jackpot');
+  } else if (ch.discountAttempt && activeChat.affinity >= 60 && activeChat.currentPrice > 100) {
+    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * (1 - ch.discountAttempt)));
+    activeChat.currentPrice = discounted;
+    activeChat.messages.push({
+      who: 'system',
+      text: `💬 말발로 가격을 ${formatWon(discounted)}까지 낮췄습니다!`,
+    });
+  }
+
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+// 한국어 채팅에서 금액 파싱 (예: "3000원", "1.5만", "3천원", "5만원")
+function parseKoreanPrice(text) {
+  const clean = text.replace(/,/g, '');
+  let m = clean.match(/(\d+(?:\.\d+)?)\s*억/);
+  if (m) return Math.round(parseFloat(m[1]) * 100000000);
+  m = clean.match(/(\d+(?:\.\d+)?)\s*만\s*(\d+)?\s*천?/);
+  if (m) {
+    const man = parseFloat(m[1]) * 10000;
+    const extra = m[2] ? parseInt(m[2], 10) * 1000 : 0;
+    return Math.round(man + extra);
+  }
+  m = clean.match(/(\d+(?:\.\d+)?)\s*천/);
+  if (m) return Math.round(parseFloat(m[1]) * 1000);
+  m = clean.match(/(\d{3,10})\s*원?/);
+  if (m) return parseInt(m[1], 10);
+  return null;
+}
+
+// ✍️ 실제 유저 자유 채팅 입력 파싱 & 미연시/네고 반응!
+function handleFreeTextChat(text) {
+  if (!activeChat || activeChat.mode !== 'buy' || activeChat.closed) return;
+  const { listing } = activeChat;
+  const persona = listing.persona;
+
+  // 1) 숫자로 가격을 직접 제시한 경우 → 커스텀 네고 처리!
+  const customPrice = parseKoreanPrice(text);
+  if (customPrice && customPrice >= 100 && customPrice < activeChat.currentPrice) {
+    if (activeChat.negoTries >= 2) {
+      activeChat.messages.push({ who: 'me', text });
+      activeChat.messages.push({ who: 'other', text: '가격 얘기는 아까 충분히 한 것 같아요! 현재 가격으로 결정해 주세요.' });
+      renderChatModal();
+      return;
+    }
+    const ratio = (activeChat.currentPrice - customPrice) / activeChat.currentPrice;
+    const style = ratio >= 0.3 ? 'bold' : 'mild';
+    attemptNego(ratio, style, text, customPrice);
+    return;
+  }
+
+  activeChat.messages.push({ who: 'me', text });
+
+  // 2) 의도/키워드 분석
+  const t = text.toLowerCase();
+  if (/영수증|정품|하자|고장|사기|침수|진짜/.test(t)) {
+    if (listing.trait.scamType) {
+      activeChat.affinity = clamp(activeChat.affinity - 20, 0, 100);
+      activeChat.messages.push({
+        who: 'other',
+        text: '어... 갑자기 급한 일이 생겨서요! 영수증은 없고 지금 선입금만 하시면 택배 보내드릴게요!!',
+      });
+      activeChat.messages.push({ who: 'system', text: '🔍 직접 질문으로 사기 정황을 간파했습니다!! (안목 +1)' });
+      state.stats.eye += 1;
+      showToast('🔍 사기꾼 정황 포착! (안목 +1)', 'good');
+    } else {
+      activeChat.affinity = clamp(activeChat.affinity + 8, 0, 100);
+      activeChat.messages.push({ who: 'other', text: '직거래 오셔서 직접 확인하셔도 돼요! 상태는 자신 있습니다 😊' });
+    }
+  } else if (/반값|공짜|거저|후려/.test(t)) {
+    if (activeChat.negoTries < 2) {
+      activeChat.messages.pop(); // attemptNego가 다시 넣으므로
+      attemptNego(0.45, 'bold', text);
+      return;
+    }
+    activeChat.messages.push({ who: 'other', text: '반값은 좀 너무하시네요 😅' });
+  } else if (/네고|깎아|에누리|할인|싸게/.test(t)) {
+    if (activeChat.negoTries < 2) {
+      activeChat.messages.pop();
+      attemptNego(0.15, 'mild', text);
+      return;
+    }
+    activeChat.messages.push({ who: 'other', text: '이미 많이 맞춰드렸어요! 더 이상은 어렵습니다.' });
+  } else if (/교환|물물|바꿀/.test(t)) {
+    activeChat.messages.push({ who: 'other', text: '물물교환도 괜찮아요! 아래에서 교환할 물건 골라서 제안해 주세요 🥕' });
+  } else if (/꺼져|미쳤|비싸네|호구|야 |님아|얼마냐/.test(t)) {
+    applyAffinityDelta(-26, '말씀이 너무 무례하시네요. 기분 나빠서 거래 안 할게요.');
+  } else if (/커피|음료|간식|선물/.test(t)) {
+    const d = { cool: 14, urgent: 18, collector: 14, friendly: 25, stingy: 12 }[persona.id] || 15;
+    applyAffinityDelta(d, '아 안 사오셔도 되는데 ㅎㅎ 마음만 감사히 받을게요!');
+  } else if (/깔끔|예쁘|좋네|관리|최고|감사|고맙|팬|찾았/.test(t)) {
+    const d = { cool: 8, urgent: 12, collector: 24, friendly: 20, stingy: 6 }[persona.id] || 12;
+    applyAffinityDelta(d, '감사합니다~ 상태는 진짜 깨끗해요!');
+  } else if (/쿨거래|바로|지금|당장|입금|5분/.test(t)) {
+    const d = { cool: 24, urgent: 22, collector: 10, friendly: 12, stingy: 14 }[persona.id] || 15;
+    applyAffinityDelta(d, '오 좋죠! 바로 거래하시죠.');
+  } else if (/학생|자취|가난|사정|ㅠㅠ|ㅜㅜ/.test(t)) {
+    const d = { cool: -10, urgent: 16, collector: -12, friendly: 22, stingy: -18 }[persona.id] || 5;
+    applyAffinityDelta(d, d >= 0 ? '아이고 고생 많으시네요ㅠ 최대한 맞춰볼게요' : '사정은 알겠는데 가격은 그대로입니다.');
+  } else if (/당근이세요|안녕|반갑|어디/.test(t)) {
+    applyAffinityDelta(6, '네 안녕하세요! 아직 판매중이에요~');
+  } else {
+    applyAffinityDelta(4, pick([
+      '네 확인했습니다! 어떻게 거래하실래요?',
+      '네네~ 시간 맞추고 바로 거래해요!',
+      '알겠습니다! 아래에서 거래 방식 정해주세요.',
+    ]));
+  }
+
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+function applyAffinityDelta(delta, replyText) {
+  const { listing } = activeChat;
+  const persona = listing.persona;
+  const negoAdj = delta > 0 ? Math.round(state.stats.nego * 1.2) : 0;
+  const finalDelta = delta + negoAdj;
+  activeChat.affinity = clamp(activeChat.affinity + finalDelta, 0, 100);
+  activeChat.messages.push({ who: 'other', text: replyText });
+  activeChat.messages.push({
+    who: 'system',
+    text: `${finalDelta >= 0 ? '💖' : '💢'} 상대 호감도 ${finalDelta >= 0 ? `+${finalDelta}` : finalDelta}% (현재 ${activeChat.affinity}%)`,
+  });
+
+  if (activeChat.affinity <= 15) {
+    listing.blocked = true;
+    activeChat.closed = true;
+    state.temp = Number(clamp(state.temp - 1.0, 15, 99).toFixed(1));
+    activeChat.messages.push({ who: 'other', text: persona.angryMsg });
+    activeChat.messages.push({ who: 'system', text: '🚫 대화 분위기가 험악해져 차단당했습니다! (매너온도 -1.0°C)' });
+    pushFeed(`🚫 [${listing.name}] 채팅 중 차단당했습니다. (매너온도 -1.0°C)`, 'bad');
+  } else if (activeChat.affinity >= 80 && !activeChat.affinityDiscountApplied && activeChat.currentPrice > 100) {
+    activeChat.affinityDiscountApplied = true;
+    state.negoSuccessCount = (state.negoSuccessCount || 0) + 1;
+    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * 0.74));
+    activeChat.currentPrice = discounted;
+    activeChat.messages.push({
+      who: 'other',
+      text: `이웃님이랑 대화하니까 기분이 너무 좋네요! 특별히 ${formatWon(discounted)}에 쿨하게 드릴게요 💕`,
+    });
+    activeChat.messages.push({
+      who: 'system',
+      text: `😍 호감도 MAX 보너스! 판매자가 먼저 가격을 ${formatWon(discounted)}로 낮춰줬습니다!`,
+    });
+    triggerFxBanner(`😍 호감도 대성공!! 파격 할인!`, 'jackpot');
+  }
+}
+
+function attemptNego(discountRatio, style, customText = null, explicitPrice = null) {
+  const { listing } = activeChat;
+  const targetPrice = explicitPrice || Math.max(100, roundPrice(activeChat.currentPrice * (1 - discountRatio)));
+  activeChat.negoTries += 1;
+
+  activeChat.messages.push({
+    who: 'me',
+    text:
+      customText ||
+      (style === 'mild'
+        ? `혹시 ${formatWon(targetPrice)} 가능할까요? 바로 갈게요!`
+        : `${formatWon(targetPrice)}에 쿨거래 ㄱㄴ? 지금 바로 감`),
+  });
+
+  const persona = listing.persona;
+  const affBonus = ((activeChat.affinity || 50) - 50) * 0.006;
+  const negoPower = state.stats.nego * 0.045 + (state.temp - 36.5) * 0.005 + affBonus;
+  const chance = clamp(0.58 + (persona.negoTolerance - discountRatio) * 1.6 + negoPower, 0.08, 0.92);
+
+  if (Math.random() < chance) {
+    activeChat.currentPrice = targetPrice;
+    state.negoSuccessCount = (state.negoSuccessCount || 0) + 1;
+    activeChat.messages.push({ who: 'other', text: persona.acceptMsg });
+    activeChat.messages.push({ who: 'system', text: `🎉 네고 성공! 가격이 ${formatWon(targetPrice)}로 내려갔습니다.` });
+    if (style === 'bold') {
+      triggerFxBanner(`🔥 반값 후려치기 성공!!`, 'jackpot');
+    }
+  } else if (style === 'bold' && Math.random() < 0.5) {
+    listing.blocked = true;
+    activeChat.closed = true;
+    state.streak = 0;
+    state.temp = Number(clamp(state.temp - 1.5, 15, 99).toFixed(1));
+    activeChat.messages.push({ who: 'other', text: persona.angryMsg });
+    activeChat.messages.push({ who: 'system', text: `🚫 판매자가 극대노해 차단했습니다! (매너온도 -1.5°C, 연승 초기화)` });
+    pushFeed(`🚫 [${listing.name}] 반값 후려치기 실패로 차단! (매너온도 -1.5°C)`, 'bad');
+    triggerFxBanner(`🚫 극대노 차단!! (-1.5°C)`, 'disaster');
+  } else if (Math.random() < 0.45) {
+    const mid = roundPrice((activeChat.currentPrice + targetPrice) / 2);
+    activeChat.currentPrice = mid;
+    activeChat.messages.push({ who: 'other', text: `그건 힘들고... 딱 ${formatWon(mid)}까지만 맞춰드릴게요!` });
+  } else {
+    activeChat.messages.push({ who: 'other', text: persona.rejectMsg });
+  }
+
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+function executeCashBuy() {
+  const { listing, currentPrice, tradeMethod } = activeChat;
+  const fee = tradeMethod === 'safe' ? Math.max(100, Math.round(currentPrice * 0.035)) : 0;
+  const totalCost = currentPrice + fee;
+  if (state.cash < totalCost || state.inventory.length >= MAX_INVENTORY) return;
+  if (tradeMethod === 'direct' && !consumeEnergy(1)) return;
+
+  // 1) 직거래 시 노쇼 확률 체크
+  if (tradeMethod === 'direct' && Math.random() < listing.persona.noshowRate) {
+    listing.blocked = true;
+    activeChat.closed = true;
+    activeChat.messages.push({ who: 'system', text: `😤 약속 장소에 나갔지만 판매자가 노쇼하고 잠수탔습니다... (체력 -1)` });
+    pushFeed(`😤 [${listing.name}] 직거래 약속 노쇼 피해! 헛걸음만 했습니다.`, 'bad');
+    showToast('😤 판매자가 노쇼했습니다!', 'bad');
+    saveState();
+    renderChatModal();
+    renderAll();
+    return;
+  }
+
+  // 2) 벽돌/선입금 사기 매물 처리
+  if (listing.trait.scamType === 'brick') {
+    if (tradeMethod === 'direct' || tradeMethod === 'safe') {
+      listing.blocked = true;
+      activeChat.closed = true;
+      state.stats.eye += 1;
+      activeChat.messages.push({
+        who: 'system',
+        text: `🛡️ ${tradeMethod === 'direct' ? '직거래' : '안전결제'}를 요구하자 판매자가 갑자기 글을 삭제하고 도망쳤습니다! 사기 방어 성공! (안목 +1)`,
+      });
+      pushFeed(`🛡️ [${listing.name}] 선입금 사기꾼을 ${tradeMethod === 'direct' ? '직거래' : '안전결제'}로 완벽히 간파했습니다! (안목 +1)`, 'good');
+      showToast('🛡️ 사기 방어 성공! 안목 +1', 'good');
+      saveState();
+      renderChatModal();
+      renderAll();
+      return;
+    } else {
+      // 선입금 택배로 사기 당함!
+      state.cash -= totalCost;
+      listing.sold = true;
+      state.scamCount += 1;
+      activeChat.closed = true;
+      pushFeed(`😱 [${listing.name}] 선입금 택배 사기 피해! 상자 안에 벽돌만 들어있었습니다...`, 'bad', -totalCost);
+      saveState();
+      closeChatModal();
+      openScamResponseModal(listing.name, totalCost, 'brick');
+      return;
+    }
+  }
+
+  // 정상 구매 (또는 하자 숨김 매물)
+  state.cash -= totalCost;
+  const newItem = convertListingToInventory(listing, totalCost);
+  state.inventory.push(newItem);
+  listing.sold = true;
+  state.tradesCount += 1;
+  state.temp = Number(clamp(state.temp + 0.4, 15, 99).toFixed(1));
+  if (!state.discoveredIds.includes(newItem.id)) state.discoveredIds.push(newItem.id);
+
+  if (listing.trait.scamType === 'defect') {
+    state.scamCount += 1;
+    pushFeed(`😱 [${listing.name}] 집에 와서 켜보니 침수·고장 품목이었다!`, 'bad', -totalCost);
+    saveState();
+    closeChatModal();
+    openScamResponseModal(listing.name, totalCost, 'defect');
+    return;
+  }
+
+  const methodTag = tradeMethod === 'direct' ? '직거래' : tradeMethod === 'parcel' ? '택배' : '안전결제';
+  pushFeed(`🛒 [${newItem.emoji} ${newItem.name}] ${methodTag}로 ${formatWon(totalCost)}에 구매`, 'normal', -totalCost);
+  activeChat.messages.push({ who: 'me', text: `거래 감사합니다! 좋은 하루 되세요 😊` });
+  activeChat.messages.push({ who: 'system', text: `✅ 구매 완료! 내 창고에서 확인하세요. (매너온도 +0.4°C)` });
+  activeChat.closed = true;
+  showToast(`🛒 ${newItem.emoji} ${newItem.name} 구매 완료!`, 'good');
+
+  checkMilestonesAndContacts();
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+// 사기 피해 후속 대응 모달
+function openScamResponseModal(itemName, lostAmount, scamType) {
+  document.getElementById('event-badge').textContent = '🚨 사기 피해 발생!';
+  document.getElementById('event-title').textContent =
+    scamType === 'brick' ? '📦 택배 상자에 벽돌이 들어있다!' : '💧 침수·하자 사기 매물이었다!';
+  document.getElementById('event-desc').textContent =
+    `[${itemName}] 거래로 ${formatWon(lostAmount)} 피해를 입었습니다. 어떻게 대응할까요?`;
+
+  const choicesEl = document.getElementById('event-choices');
+  choicesEl.innerHTML = '';
+
+  const opts = [
+    {
+      label: '🚔 경찰서 사이버수사대에 정식 신고 (⚡1 · 며칠 뒤 회수 가능)',
+      fn: () => {
+        if (state.energy > 0) state.energy -= 1;
+        state.policeCases.push({
+          id: uid(),
+          itemName,
+          lostAmount,
+          resolveDay: state.day + randInt(2, 5),
+        });
+        pushFeed(`🚔 [${itemName}] 사기 사건을 경찰서에 접수했습니다. 수사 결과를 기다립니다.`, 'event');
+        showToast('🚔 경찰서 신고 완료! 며칠 내로 연락이 올 거예요.');
+      },
+    },
+    {
+      label: '📞 당근 고객센터 분쟁조정 신청 (일부 보상 시도)',
+      fn: () => {
+        if (Math.random() < 0.5) {
+          const refund = roundPrice(lostAmount * 0.35);
+          state.cash += refund;
+          pushFeed(`📞 당근 분쟁조정으로 피해액 일부(${formatWon(refund)})를 보상받았습니다.`, 'good', refund);
+          showToast(`📞 일부 보상 ${formatWon(refund)} 수령!`, 'good');
+        } else {
+          pushFeed(`📞 분쟁조정을 신청했지만 판매자가 탈퇴해 보상에 실패했습니다.`, 'bad');
+          showToast('보상 처리가 거절되었습니다 😢', 'bad');
+        }
+      },
+    },
+    {
+      label: '😢 비싼 수업료라 생각하고 교훈을 얻는다 (안목 +1)',
+      fn: () => {
+        state.stats.eye += 1;
+        pushFeed(`👁️ 뼈아픈 사기 경험으로 보는 눈이 날카로워졌습니다. (안목 +1)`, 'event');
+        showToast('👁️ 안목 Lv +1 상승!', 'good');
+      },
+    },
+  ];
+
+  opts.forEach((o) => {
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-outline btn-full';
+    btn.textContent = o.label;
+    btn.onclick = () => {
+      document.getElementById('event-modal').classList.add('hidden');
+      o.fn();
+      saveState();
+      renderAll();
+    };
+    choicesEl.appendChild(btn);
+  });
+
+  document.getElementById('event-modal').classList.remove('hidden');
+}
+
+function attemptBarterBuy() {
+  const select = document.getElementById('barter-item-select');
+  if (!select) return;
+  const myItem = state.inventory.find((i) => i.uid === select.value);
+  if (!myItem) return;
+  if (activeChat.barterTriedUids.includes(myItem.uid)) return;
+  if (state.energy < 1) {
+    showToast('오늘 체력을 다 썼어요! [다음 날]을 눌러 휴식하세요 🌙', 'bad');
+    return;
+  }
+
+  const { listing } = activeChat;
+  const targetPrice = activeChat.currentPrice;
+  const { cashAdd, offeredPower, chance } = calcBarterOffer(myItem, listing, targetPrice);
+
+  activeChat.messages.push({
+    who: 'me',
+    text:
+      cashAdd > 0
+        ? `물물교환 챌린지 중인데요! [${myItem.emoji} ${myItem.name}] + 현금 ${formatWon(cashAdd)}으로 교환 가능할까요?`
+        : `안녕하세요! 100원 물물교환 챌린지 중인데 [${myItem.emoji} ${myItem.name}]이랑 교환해주실 수 있나요? 🥕`,
+  });
+
+  if (Math.random() < chance) {
+    state.energy -= 1;
+    state.inventory = state.inventory.filter((i) => i.uid !== myItem.uid);
+    state.cash -= cashAdd;
+    const newItem = convertListingToInventory(listing, offeredPower);
+    state.inventory.push(newItem);
+    listing.sold = true;
+    state.tradesCount += 1;
+    state.bartersCount += 1;
+    state.temp = Number(clamp(state.temp + 0.6, 15, 99).toFixed(1));
+    if (!state.discoveredIds.includes(newItem.id)) state.discoveredIds.push(newItem.id);
+
+    const gain = getItemCurrentValue(newItem) - offeredPower;
+    if (gain > state.bestProfit) state.bestProfit = gain;
+
+    pushFeed(`🔄 물물교환 성공! [${myItem.name}] ➔ [${newItem.emoji} ${newItem.name}]`, 'good', gain);
+    activeChat.messages.push({ who: 'other', text: `물물교환 챌린지 재밌네요! 응원하는 마음으로 바꿔드릴게요 😄` });
+    activeChat.messages.push({ who: 'system', text: `🎉 [${newItem.emoji} ${newItem.name}] 획득! (⚡-1, 매너온도 +0.6°C)` });
+    activeChat.closed = true;
+    showToast(`🔄 물물교환 대성공! ${newItem.emoji} ${newItem.name}`, 'good');
+    checkMilestonesAndContacts();
+  } else {
+    activeChat.barterTriedUids.push(myItem.uid);
+    activeChat.messages.push({ who: 'other', text: `죄송해요, 그 물건은 제가 필요 없어서 패스할게요 ㅠㅠ` });
+    activeChat.messages.push({ who: 'system', text: `💡 거절당했지만 체력은 소모되지 않았습니다. 다른 물건이나 네고를 시도해 보세요!` });
+    showToast('물물교환 거절됨 (체력 소모 없음)');
+  }
+
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+function convertListingToInventory(listing, boughtPrice) {
+  return {
+    uid: uid(),
+    id: listing.id,
+    name: listing.trait.scamType === 'defect' ? `${listing.name} (고장)` : listing.name,
+    emoji: listing.emoji,
+    tier: listing.tier,
+    cat: listing.cat,
+    realValue: listing.realValue,
+    boughtPrice,
+    polished: !listing.trait.canPolish,
+    needsAppraisal: listing.trait.needsAppraisal,
+    isGenuineMystery: listing.isGenuineMystery,
+    isScam: !!listing.trait.scamType,
+    note: listing.trait.scamType === 'defect' ? '💧 하자 있음' : listing.trait.label,
+  };
+}
+
+// =========================================
+// 창고: 부품 세트 조합 · 광택 · 감정 · 판매
+// =========================================
+function getAvailableCrafts() {
+  const ownedIds = state.inventory.map((i) => i.id);
+  return CRAFT_RECIPES.filter((rec) => rec.requires.every((reqId) => ownedIds.includes(reqId)));
+}
+
+function executeCraft(recipeId) {
+  const rec = CRAFT_RECIPES.find((r) => r.id === recipeId);
+  if (!rec) return;
+
+  // 재료 아이템 1개씩 소모
+  let totalBought = 0;
+  for (const reqId of rec.requires) {
+    const idx = state.inventory.findIndex((i) => i.id === reqId);
+    if (idx === -1) return;
+    totalBought += state.inventory[idx].boughtPrice;
+    state.inventory.splice(idx, 1);
+  }
+
+  const resTpl = ITEMS_DB.find((x) => x.id === rec.resultId);
+  const crafted = {
+    uid: uid(),
+    id: resTpl.id,
+    name: resTpl.name,
+    emoji: resTpl.emoji,
+    tier: resTpl.tier,
+    cat: resTpl.cat,
+    realValue: resTpl.baseValue,
+    boughtPrice: totalBought,
+    polished: true,
+    needsAppraisal: false,
+    isScam: false,
+    note: '🧩 풀세트 완성품',
+  };
+  state.inventory.push(crafted);
+  state.craftsCount += 1;
+  if (!state.discoveredIds.includes(crafted.id)) state.discoveredIds.push(crafted.id);
+
+  const profit = getItemCurrentValue(crafted) - totalBought;
+  if (profit > state.bestProfit) state.bestProfit = profit;
+
+  pushFeed(`🧩 세트 조합 완성! [${crafted.emoji} ${crafted.name}] (추정가 ${formatWon(getItemCurrentValue(crafted))})`, 'craft', profit);
+  showToast(`🧩 ${crafted.emoji} ${crafted.name} 완성! 가치 급상승!`, 'good');
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+}
+
+function polishItem(itemUid) {
+  const item = state.inventory.find((i) => i.uid === itemUid);
+  if (!item || item.polished) return;
+  if (!consumeEnergy(1)) return;
+
+  const extra = hasContact('repair_kim') ? 0.14 : 0;
+  const boost = rand(1.28 + extra, 1.44 + extra);
+  const oldVal = item.realValue;
+  item.realValue = Math.round(item.realValue * boost);
+  item.polished = true;
+  item.note = '✨ 깔끔 손질 완료';
+
+  pushFeed(`✨ [${item.name}] 정성껏 닦아 가치가 +${formatWon(item.realValue - oldVal)} 올랐습니다!`, 'good', item.realValue - oldVal);
+  showToast(`✨ ${item.name} 광택 완료!`, 'good');
+  saveState();
+  renderAll();
+}
+
+function appraiseItem(itemUid) {
+  const item = state.inventory.find((i) => i.uid === itemUid);
+  if (!item || !item.needsAppraisal) return;
+  if (!consumeEnergy(1)) return;
+
+  item.needsAppraisal = false;
+  if (item.isGenuineMystery) {
+    item.note = '💎 진품 인증!';
+    const cur = getItemCurrentValue(item);
+    pushFeed(`💎 감정 대박!! [${item.name}] 진품 판정 (추정가 ${formatWon(cur)})`, 'good', cur - item.boughtPrice);
+    showToast(`💎 진품 대박!! ${formatWon(cur)}`, 'good');
+  } else {
+    item.note = '💀 가품 판정...';
+    pushFeed(`💀 감정 결과 [${item.name}] 가품으로 판명되었습니다...`, 'bad');
+    showToast(`💀 아쉽지만 가품이었습니다...`, 'bad');
+  }
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+}
+
+function openSellChat(itemUid) {
+  if (isSuspended()) {
+    showToast('🚨 매너온도 이용 제한 중! 동네 봉사로 복구하세요.', 'bad');
+    return;
+  }
+  const item = state.inventory.find((i) => i.uid === itemUid);
+  if (!item) return;
+
+  const offer = createBuyerOffer(item);
+  activeChat = {
+    mode: 'sell',
+    invItem: item,
+    ...offer,
+    countered: false,
+    closed: false,
+    messages: [
+      { who: 'system', text: `[${item.emoji} ${item.name}] 판매 글에 채팅이 왔습니다!` },
+      { who: 'other', text: offer.openingLine },
+    ],
+  };
+
+  renderChatModal();
+  document.getElementById('chat-modal').classList.remove('hidden');
+}
+
+// =========================================
+// 💼 당근 알바 & 🏘️ 동네생활 활동
+// =========================================
+function doAlbaJob(jobId) {
+  const job = ALBA_JOBS.find((j) => j.id === jobId);
+  if (!job) return;
+  if (!consumeEnergy(job.energy)) return;
+
+  let earned = job.pay;
+  const jackpotHit = Math.random() < clamp(0.28 + state.stats.luck * 0.04, 0.25, 0.65);
+  if (jackpotHit) {
+    earned += job.jackpotCash;
+  }
+
+  state.cash += earned;
+  state.albaCount = (state.albaCount || 0) + 1;
+  state.temp = Number(clamp(state.temp + job.bonusTemp, 15, 99).toFixed(1));
+  if (Math.random() < 0.45) {
+    state.stats[job.bonusStat] += 1;
+  }
+
+  if (jackpotHit) {
+    pushFeed(`💼 [${job.title}] 완료 + 보너스! ${job.jackpotText} (총 +${formatWon(earned)})`, 'good', earned);
+    triggerFxBanner(`💼 알바 대박 팁!! +${formatWon(earned)}!`, 'jackpot');
+  } else {
+    pushFeed(`💼 [${job.title}] 완료! 일당 ${formatWon(earned)} 정산 (매너 +${job.bonusTemp}°C)`, 'good', earned);
+    showToast(`💼 일당 ${formatWon(earned)} 정산 완료!`, 'good');
+  }
+
+  pulseNetWorth();
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+  maybeTriggerMidTurnEvent();
+}
+
+// 🔔 턴 도중 갑자기 날아오는 당근 긴급 푸시 알림!
+function maybeTriggerMidTurnEvent() {
+  if (!state || state.midEventTurn === state.day) return;
+  if (Math.random() > 0.32) return;
+  state.midEventTurn = state.day;
+
+  const ev = pick(MID_TURN_EVENTS);
+  document.getElementById('event-badge').textContent = '🔔 당근 긴급 푸시 알림!';
+  document.getElementById('event-title').textContent = ev.title;
+  document.getElementById('event-desc').textContent = ev.desc;
+  const choicesEl = document.getElementById('event-choices');
+  choicesEl.innerHTML = '';
+
+  ev.choices.forEach((ch) => {
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-outline btn-full';
+    btn.textContent = ch.label;
+    btn.onclick = () => resolveEvent(ch.effect);
+    choicesEl.appendChild(btn);
+  });
+
+  document.getElementById('event-modal').classList.remove('hidden');
+}
+
+function doCommunityAction(actionId) {
+  const act = COMMUNITY_ACTIONS.find((a) => a.id === actionId);
+  if (!act) return;
+  if (!consumeEnergy(act.energy)) return;
+
+  if (actionId === 'find_pet') {
+    const findChance = clamp(0.35 + state.stats.luck * 0.05 + state.stats.eye * 0.03, 0.3, 0.75);
+    if (Math.random() < findChance) {
+      const reward = roundPrice(Math.max(50000, getNetWorth() * 0.15));
+      state.cash += reward;
+      state.temp = Number(clamp(state.temp + 2.5, 15, 99).toFixed(1));
+      pushFeed(`🐶 실종 강아지를 무사히 찾아주었습니다! 감동한 견주님의 사례금 ${formatWon(reward)} & 매너온도 +2.5°C!`, 'good', reward);
+      triggerFxBanner(`🐶 수색 성공!! 사례금 +${formatWon(reward)}!`, 'jackpot');
+      pulseNetWorth();
+    } else {
+      state.temp = Number(clamp(state.temp + 0.8, 15, 99).toFixed(1));
+      pushFeed(`🐶 동네를 샅샅이 돌며 수색에 동참했습니다. 이웃들의 응원으로 매너온도 +0.8°C!`, 'event');
+      showToast('동네 이웃들이 고마워합니다! (매너 +0.8°C)', 'good');
+    }
+  } else if (actionId === 'local_club') {
+    const statPick = pick(['eye', 'nego', 'luck']);
+    const statNames = { eye: '👁️ 안목', nego: '🗣️ 협상력', luck: '🍀 운' };
+    state.stats[statPick] += 1;
+    state.temp = Number(clamp(state.temp + 1.0, 15, 99).toFixed(1));
+    pushFeed(`🏃 당근 동네 모임에서 이웃들과 친해졌습니다! (${statNames[statPick]} +1, 매너 +1.0°C)`, 'event');
+    showToast(`${statNames[statPick]} +1 & 매너 +1.0°C!`, 'good');
+  } else if (actionId === 'scam_expose') {
+    state.stats.eye += 1;
+    state.temp = Number(clamp(state.temp + 1.2, 15, 99).toFixed(1));
+    pushFeed(`🚨 동네생활에 최신 사기 수법을 정리해 공유했습니다! 베스트 글 등극 (안목 +1, 매너 +1.2°C)`, 'good');
+    showToast('🚨 베스트 글 등극! 안목 +1, 매너 +1.2°C', 'good');
+  }
+
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+}
+
+function createBuyerOffer(item) {
+  const buyer = pick(PERSONAS);
+  const buyerTemp = Number(rand(buyer.tempRange[0], buyer.tempRange[1]).toFixed(1));
+  const hood = getCurrentNeighborhood();
+  const baseVal = getItemCurrentValue(item);
+  const feverMult = getFeverMultiplier();
+
+  // 🔥 32% 확률로 [채팅 99+ 입찰 전쟁] 발동!! (현금 1.4~1.7배 시작!)
+  const bidChance = clamp(0.32 + state.stats.luck * 0.02 + (state.streak >= 2 ? 0.1 : 0), 0.3, 0.55);
+  if (Math.random() < bidChance) {
+    const startBid = Math.max(200, roundPrice(baseVal * hood.richBonus * feverMult * rand(1.38, 1.72)));
+    return {
+      buyer: { name: '🔥 당근 채팅방 (99+명 경쟁 중)', avatar: '🔥', tempRange: [45, 70] },
+      buyerTemp: 55.5,
+      offerType: 'cash',
+      isBiddingWar: true,
+      bidRound: 0,
+      bidBusted: false,
+      swapTemplate: null,
+      cashOffer: startBid,
+      offerSummary: `🔥 경매 최고가 ${formatWon(startBid)}`,
+      openingLine: `⚡ 채팅이 폭주합니다!! "저요! ${formatWon(startBid)} 드릴게요! 다른 분께 팔지 마세요!!"`,
+    };
+  }
+
+  const wantsBarter = Math.random() < (baseVal <= 5000 ? 0.45 : 0.28);
+  if (wantsBarter) {
+    const candidates = ITEMS_DB.filter(
+      (x) => !x.craftedOnly && x.id !== item.id && x.baseValue >= Math.max(200, baseVal * 1.2) && x.baseValue <= Math.max(6000, baseVal * 4.5)
+    );
+    if (candidates.length > 0) {
+      const swapTemplate = pick(candidates);
+      return {
+        buyer,
+        buyerTemp,
+        offerType: 'barter',
+        isBiddingWar: false,
+        swapTemplate,
+        cashOffer: 0,
+        offerSummary: `🔄 [${swapTemplate.emoji} ${swapTemplate.name}]과 맞교환`,
+        openingLine: `안녕하세요! 현금은 애매한데 집에 안 쓰는 [${swapTemplate.emoji} ${swapTemplate.name}]이랑 물물교환 어떠세요? 😊`,
+      };
+    }
+  }
+
+  const vvipBonus = hasContact('vvip_broker') ? 1.12 : 1.0;
+  const statBonus = 1 + state.stats.nego * 0.03 + (state.temp - 36.5) * 0.003;
+  const moodMult = buyer.id === 'stingy' ? rand(0.84, 0.98) : rand(1.04, 1.28);
+  const cashOffer = Math.max(100, roundPrice(baseVal * hood.richBonus * vvipBonus * feverMult * statBonus * moodMult));
+
+  return {
+    buyer,
+    buyerTemp,
+    offerType: 'cash',
+    isBiddingWar: false,
+    swapTemplate: null,
+    cashOffer,
+    offerSummary: `💵 현금 ${formatWon(cashOffer)}`,
+    openingLine: pick([
+      `안녕하세요! [${item.name}] 보고 연락드렸어요. ${formatWon(cashOffer)}에 바로 쿨거래 가능할까요?`,
+      `딱 찾던 매물이네요! ${formatWon(cashOffer)}에 구매하고 싶습니다.`,
+    ]),
+  };
+}
+
+// 🔥 입찰 전쟁 Push-Your-Luck!
+function pushBiddingWar() {
+  if (!activeChat || !activeChat.isBiddingWar || activeChat.bidBusted) return;
+  const successChance = clamp(
+    0.68 - activeChat.bidRound * 0.16 + state.stats.nego * 0.03 + state.stats.luck * 0.02,
+    0.2,
+    0.85
+  );
+
+  activeChat.messages.push({
+    who: 'me',
+    text: `지금 연락이 너무 많아서요! 혹시 더 높게 부르실 분 계신가요?! 🔥`,
+  });
+
+  if (Math.random() < successChance) {
+    activeChat.bidRound += 1;
+    const newBid = roundPrice(activeChat.cashOffer * rand(1.38, 1.58));
+    activeChat.cashOffer = newBid;
+    activeChat.offerSummary = `🔥 경매 최고가 ${formatWon(newBid)}`;
+    activeChat.messages.push({
+      who: 'other',
+      text: pick([
+        `잠깐만요!! 제가 ${formatWon(newBid)} 부릅니다!! 지금 당장 계좌 쏘겠습니다!!`,
+        `아 저 진짜 꼭 필요해요! ${formatWon(newBid)}에 바로 데려갈게요!!`,
+        `큰손 등장: ${formatWon(newBid)} 콜! 더 부를 사람 있나요? 😎`,
+      ]),
+    });
+    triggerFxBanner(`🔥 입찰 폭등!! ${formatWon(newBid)}!`, 'jackpot');
+  } else {
+    // 💥 욕심 부리다 구매자들 전부 이탈! 반값 폭락!
+    activeChat.bidBusted = true;
+    activeChat.isBiddingWar = false;
+    state.streak = 0;
+    const crashOffer = Math.max(100, roundPrice(getItemCurrentValue(activeChat.invItem) * 0.55));
+    activeChat.cashOffer = crashOffer;
+    activeChat.offerSummary = `💀 이탈 후 잔여 제안 ${formatWon(crashOffer)}`;
+    activeChat.messages.push({
+      who: 'system',
+      text: `💥 너무 비싸다며 구매자들이 전부 채팅방을 나갔습니다!! 남은 짠돌이 1명이 ${formatWon(crashOffer)}만 제시합니다...`,
+    });
+    triggerFxBanner(`💥 입찰 붕괴!! 구매자 이탈!`, 'disaster');
+  }
+
+  renderChatModal();
+}
+
+function counterSellOffer() {
+  if (activeChat.countered) return;
+  activeChat.countered = true;
+
+  if (activeChat.offerType === 'barter') {
+    const bonusCash = roundPrice(Math.max(500, getItemCurrentValue(activeChat.invItem) * 0.2));
+    activeChat.messages.push({ who: 'me', text: `교환 좋은데, 현금 ${formatWon(bonusCash)}만 조금 더 보태주실 수 있나요?` });
+    if (Math.random() < clamp(0.45 + state.stats.nego * 0.06, 0.25, 0.85)) {
+      activeChat.cashOffer = bonusCash;
+      activeChat.offerSummary = `🔄 [${activeChat.swapTemplate.emoji} ${activeChat.swapTemplate.name}] + 💵 ${formatWon(bonusCash)}`;
+      activeChat.messages.push({ who: 'other', text: `좋아요! ${formatWon(bonusCash)} 같이 드릴게요!` });
+    } else {
+      activeChat.messages.push({ who: 'other', text: `현금 추가는 어렵고, 그냥 맞교환만 가능해요 ㅠㅠ` });
+    }
+  } else {
+    const target = roundPrice(activeChat.cashOffer * 1.16);
+    activeChat.messages.push({ who: 'me', text: `상태가 정말 좋아서요! ${formatWon(target)}에 맞춰주시면 바로 넘겨드릴게요 😊` });
+    if (Math.random() < clamp(0.42 + state.stats.nego * 0.07 + (state.temp - 36.5) * 0.005, 0.2, 0.88)) {
+      activeChat.cashOffer = target;
+      activeChat.offerSummary = `💵 현금 ${formatWon(target)}`;
+      activeChat.messages.push({ who: 'other', text: `알겠습니다! 물건 좋아 보이니 ${formatWon(target)}에 살게요.` });
+    } else {
+      activeChat.messages.push({ who: 'other', text: `예산 초과라 원래 말씀드린 ${formatWon(activeChat.cashOffer)}까지만 가능해요.` });
+    }
+  }
+  renderChatModal();
+}
+
+function nextBuyerOffer() {
+  if (!consumeEnergy(1)) return;
+  const offer = createBuyerOffer(activeChat.invItem);
+  Object.assign(activeChat, offer, {
+    countered: false,
+    messages: [
+      { who: 'system', text: `글을 끌올했습니다! 새로운 구매자가 연락 왔어요. (⚡-1)` },
+      { who: 'other', text: offer.openingLine },
+    ],
+  });
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+function acceptSellOffer() {
+  if (!consumeEnergy(1)) return;
+  const item = activeChat.invItem;
+  state.inventory = state.inventory.filter((i) => i.uid !== item.uid);
+  state.tradesCount += 1;
+  state.temp = Number(clamp(state.temp + 0.5, 15, 99).toFixed(1));
+
+  if (activeChat.offerType === 'barter' && activeChat.swapTemplate) {
+    const tpl = activeChat.swapTemplate;
+    const newItem = {
+      uid: uid(),
+      id: tpl.id,
+      name: tpl.name,
+      emoji: tpl.emoji,
+      tier: tpl.tier,
+      cat: tpl.cat,
+      realValue: Math.round(tpl.baseValue * rand(0.95, 1.12)),
+      boughtPrice: item.boughtPrice,
+      polished: true,
+      needsAppraisal: false,
+      isScam: false,
+      note: '🔄 역제안 교환',
+    };
+    state.inventory.push(newItem);
+    state.cash += activeChat.cashOffer;
+    state.bartersCount += 1;
+    if (!state.discoveredIds.includes(newItem.id)) state.discoveredIds.push(newItem.id);
+
+    const profit = getItemCurrentValue(newItem) + activeChat.cashOffer - getItemCurrentValue(item);
+    if (profit > state.bestProfit) state.bestProfit = profit;
+    if (profit > 0) state.streak = (state.streak || 0) + 1;
+    pushFeed(`🔄 역제안 물물교환! [${item.name}] ➔ [${newItem.emoji} ${newItem.name}]`, 'good', profit);
+    showToast(`🔄 물물교환 완료! ${newItem.emoji} ${newItem.name}`, 'good');
+    pulseNetWorth();
+  } else {
+    state.cash += activeChat.cashOffer;
+    const profit = activeChat.cashOffer - item.boughtPrice;
+    if (profit > state.bestProfit) state.bestProfit = profit;
+    if (profit > 0) {
+      state.streak = (state.streak || 0) + 1;
+      if (activeChat.isBiddingWar || profit >= Math.max(10000, item.boughtPrice * 0.8)) {
+        triggerFxBanner(`💰 대박 판매!! +${formatWon(profit)}!`, 'jackpot');
+      }
+    } else {
+      state.streak = 0;
+    }
+    pushFeed(`💰 [${item.emoji} ${item.name}] ${formatWon(activeChat.cashOffer)}에 판매 완료!`, profit >= 0 ? 'good' : 'normal', profit);
+    showToast(`💰 ${formatWon(activeChat.cashOffer)} 입금 완료!`, 'good');
+    pulseNetWorth();
+  }
+
+  activeChat.messages.push({ who: 'me', text: `거래 감사해요~ 매너 평가 남길게요!` });
+  activeChat.messages.push({ who: 'system', text: `✅ 거래 완료! (매너온도 +0.5°C)` });
+  activeChat.closed = true;
+
+  checkMilestonesAndContacts();
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+// =========================================
+// 돌발 이벤트 & 매너온도 복구
+// =========================================
+function triggerRandomEvent() {
+  const pool = RANDOM_EVENTS.filter((ev) => {
+    if (ev.requiresItem && state.inventory.length === 0) return false;
+    if (ev.requiresJob && state.job !== ev.requiresJob) return false;
+    return true;
+  });
+  const ev = pick(pool);
+
+  document.getElementById('event-badge').textContent = '⚡ 동네 돌발 이벤트';
+  document.getElementById('event-title').textContent = ev.title;
+  document.getElementById('event-desc').textContent = ev.desc;
+  const choicesEl = document.getElementById('event-choices');
+  choicesEl.innerHTML = '';
+
+  ev.choices.forEach((ch) => {
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-outline btn-full';
+    btn.textContent = ch.label;
+    btn.onclick = () => resolveEvent(ch.effect);
+    choicesEl.appendChild(btn);
+  });
+
+  document.getElementById('event-modal').classList.remove('hidden');
+}
+
+function resolveEvent(effect) {
+  document.getElementById('event-modal').classList.add('hidden');
+  const hood = getCurrentNeighborhood();
+
+  switch (effect) {
+    case 'free_item': {
+      if (state.inventory.length >= MAX_INVENTORY) {
+        showToast('창고가 가득 차서 무료나눔을 못 챙겼어요!', 'bad');
+        break;
+      }
+      state.energy = Math.max(0, state.energy - 1);
+      const gift = pick(ITEMS_DB.filter((i) => !i.craftedOnly && i.tier <= Math.min(3, hood.maxTier)));
+      state.inventory.push({
+        uid: uid(),
+        id: gift.id,
+        name: gift.name,
+        emoji: gift.emoji,
+        tier: gift.tier,
+        cat: gift.cat,
+        realValue: gift.baseValue,
+        boughtPrice: 0,
+        polished: true,
+        needsAppraisal: false,
+        isScam: false,
+        note: '🎁 무료나눔',
+      });
+      if (!state.discoveredIds.includes(gift.id)) state.discoveredIds.push(gift.id);
+      pushFeed(`🎁 선착순 무료나눔 대성공! [${gift.emoji} ${gift.name}] 공짜 득템!`, 'good', gift.baseValue);
+      showToast(`🎁 무료나눔 득템! ${gift.emoji} ${gift.name}`, 'good');
+      break;
+    }
+    case 'free_chat': {
+      if (Math.random() < 0.45 && state.inventory.length < MAX_INVENTORY) {
+        const gift = pick(ITEMS_DB.filter((i) => i.tier === 1));
+        state.inventory.push({
+          uid: uid(),
+          id: gift.id,
+          name: gift.name,
+          emoji: gift.emoji,
+          tier: gift.tier,
+          cat: gift.cat,
+          realValue: gift.baseValue,
+          boughtPrice: 0,
+          polished: true,
+          needsAppraisal: false,
+          isScam: false,
+          note: '🎁 무료나눔',
+        });
+        pushFeed(`🎁 예약 성공으로 [${gift.emoji} ${gift.name}] 나눔 받았습니다!`, 'good', gift.baseValue);
+      } else {
+        pushFeed(`🎁 무료나눔 예약이 1초 차이로 마감되었습니다.`, 'normal');
+      }
+      break;
+    }
+    case 'youtuber_swap': {
+      const lowest = [...state.inventory].sort((a, b) => a.realValue - b.realValue)[0];
+      state.inventory = state.inventory.filter((i) => i.uid !== lowest.uid);
+      const jackpot = Math.random() < clamp(0.62 + state.stats.luck * 0.04, 0.5, 0.9);
+      let newTpl;
+      if (jackpot) {
+        const higher = ITEMS_DB.filter(
+          (i) => !i.craftedOnly && i.baseValue >= Math.max(4000, lowest.realValue * 2) && i.baseValue <= Math.max(80000, lowest.realValue * 10)
+        );
+        newTpl = higher.length > 0 ? pick(higher) : ITEMS_DB[6];
+      } else {
+        newTpl = ITEMS_DB[1];
+      }
+      state.inventory.push({
+        uid: uid(),
+        id: newTpl.id,
+        name: newTpl.name,
+        emoji: newTpl.emoji,
+        tier: newTpl.tier,
+        cat: newTpl.cat,
+        realValue: newTpl.baseValue,
+        boughtPrice: lowest.boughtPrice,
+        polished: true,
+        needsAppraisal: false,
+        isScam: false,
+        note: '🎥 유튜버 박스',
+      });
+      state.bartersCount += 1;
+      if (!state.discoveredIds.includes(newTpl.id)) state.discoveredIds.push(newTpl.id);
+      pushFeed(`🎥 유튜버 교환! [${lowest.name}] ➔ [${newTpl.emoji} ${newTpl.name}]`, jackpot ? 'good' : 'bad', newTpl.baseValue - lowest.realValue);
+      break;
+    }
+    case 'youtuber_tip':
+      state.stats.nego += 1;
+      pushFeed('🎥 유튜버에게 물물교환 화술을 배웠습니다. (협상력 +1)', 'event');
+      break;
+    case 'acq_cool':
+      state.temp = Number(clamp(state.temp + 1.2, 15, 99).toFixed(1));
+      state.stats.nego += 1;
+      pushFeed('😳 전 직장 팀장님과 쿨하게 당근 거래! (매너 +1.2°C, 협상 +1)', 'good');
+      break;
+    case 'acq_run':
+      state.energy = Math.max(0, state.energy - 1);
+      pushFeed('😳 아는 사람 눈을 피해 빛의 속도로 도망쳤습니다. (체력 -1)', 'normal');
+      break;
+    case 'secret_deal': {
+      state.energy = Math.max(0, state.energy - 1);
+      const pool = ITEMS_DB.filter((i) => !i.craftedOnly && i.tier >= hood.minTier && i.tier <= hood.maxTier);
+      const item = pick(pool);
+      const halfPrice = roundPrice(item.baseValue * 0.5);
+      if (state.cash >= halfPrice && state.inventory.length < MAX_INVENTORY) {
+        state.cash -= halfPrice;
+        state.inventory.push({
+          uid: uid(),
+          id: item.id,
+          name: item.name,
+          emoji: item.emoji,
+          tier: item.tier,
+          cat: item.cat,
+          realValue: item.baseValue,
+          boughtPrice: halfPrice,
+          polished: true,
+          needsAppraisal: false,
+          isScam: false,
+          note: '🤫 비밀 반값 득템',
+        });
+        pushFeed(`🤫 "와이프 몰래 급처" [${item.emoji} ${item.name}] 반값(${formatWon(halfPrice)})에 낚아챘습니다!`, 'good', item.baseValue - halfPrice);
+      } else {
+        pushFeed(`🤫 비밀 반값 급매였지만 현금이나 창고가 부족해 놓쳤습니다!`, 'normal');
+      }
+      break;
+    }
+    case 'secret_skip':
+      state.stats.eye += 1;
+      pushFeed('🤫 수상한 제안을 거절하고 신중함을 길렀습니다. (안목 +1)', 'event');
+      break;
+    case 'noshow_report':
+      state.temp = Number(clamp(state.temp + 0.8, 15, 99).toFixed(1));
+      pushFeed('😤 노쇼 빌런을 침착하게 신고했습니다. (매너온도 +0.8°C)', 'event');
+      break;
+    case 'noshow_scan':
+      state.energy = Math.max(0, state.energy - 1);
+      state.stats.eye += 1;
+      pushFeed('👁️ 기다리며 주변 매물을 스캔해 안목이 올랐습니다. (안목 +1)', 'event');
+      break;
+    case 'gift_coffee': {
+      state.temp = Number(clamp(state.temp + 1.0, 15, 99).toFixed(1));
+      const coffee = ITEMS_DB.find((i) => i.id === 'coffee');
+      if (state.inventory.length < MAX_INVENTORY) {
+        state.inventory.push({
+          uid: uid(),
+          id: coffee.id,
+          name: coffee.name,
+          emoji: coffee.emoji,
+          tier: coffee.tier,
+          cat: coffee.cat,
+          realValue: coffee.baseValue,
+          boughtPrice: 0,
+          polished: true,
+          needsAppraisal: false,
+          isScam: false,
+          note: '🥕 이웃 선물',
+        });
+      } else {
+        state.cash += 4500;
+      }
+      pushFeed('🥕 따뜻한 동네 이웃에게 스벅 아아 기프티콘을 선물받았습니다!', 'good', 4500);
+      break;
+    }
+    case 'refuse_kindly':
+      state.temp = Number(clamp(state.temp + 2.5, 15, 99).toFixed(1));
+      pushFeed('🥕 따뜻한 사양으로 동네 미담의 주인공이 되었습니다! (매너 +2.5°C)', 'good');
+      break;
+    case 'flea_search': {
+      state.stats.eye += 1;
+      const bonus = roundPrice(Math.max(2000, getNetWorth() * 0.08));
+      state.cash += bonus;
+      pushFeed(`🎪 동네 플리마켓 보물찾기! 안목 +1 & ${formatWon(bonus)} 획득`, 'good', bonus);
+      break;
+    }
+    case 'flea_talk':
+      state.stats.nego += 1;
+      state.stats.luck += 1;
+      pushFeed('🎪 플리마켓 상인들과 노하우를 교류했습니다. (협상 +1, 운 +1)', 'good');
+      break;
+    case 'study_scam':
+      state.stats.eye += 2;
+      pushFeed('🚨 사기 수법을 완벽히 숙지했습니다. (안목 +2)', 'good');
+      break;
+    case 'warn_neighbors':
+      state.temp = Number(clamp(state.temp + 1.5, 15, 99).toFixed(1));
+      pushFeed('🚨 동네생활에 사기 주의보를 공유했습니다. (매너온도 +1.5°C)', 'good');
+      break;
+    // 🏢 직장 · 🚚 이사 랜덤 인생 이벤트 처리
+    case 'work_gift_take': {
+      const pool = ITEMS_DB.filter((i) => !i.craftedOnly && i.tier >= 2 && i.tier <= 3);
+      const gift = pick(pool);
+      if (state.inventory.length < MAX_INVENTORY) {
+        state.inventory.push({
+          uid: uid(),
+          id: gift.id,
+          name: `${gift.name} (미개봉)`,
+          emoji: gift.emoji,
+          tier: gift.tier,
+          cat: gift.cat,
+          realValue: Math.round(gift.baseValue * 1.15),
+          boughtPrice: 0,
+          polished: true,
+          needsAppraisal: false,
+          isScam: false,
+          note: '🏢 회사 창립기념품',
+        });
+        if (!state.discoveredIds.includes(gift.id)) state.discoveredIds.push(gift.id);
+        pushFeed(`🏢 회사 창립기념품 [${gift.emoji} ${gift.name}] 공짜 득템! 바로 당근 각!`, 'good', gift.baseValue);
+        triggerFxBanner(`🏢 회사 선물 득템!! ${gift.emoji}`, 'jackpot');
+      } else {
+        state.cash += gift.baseValue;
+        pushFeed(`🏢 창고가 가득 차서 회사 선물을 동료에게 ${formatWon(gift.baseValue)}에 넘겼습니다!`, 'good', gift.baseValue);
+      }
+      break;
+    }
+    case 'work_gift_cash': {
+      const cash = roundPrice(Math.max(50000, getNetWorth() * 0.15));
+      state.cash += cash;
+      pushFeed(`🏢 회사 창립기념품을 동기에게 쿨거래 처분! (+${formatWon(cash)})`, 'good', cash);
+      pulseNetWorth();
+      break;
+    }
+    case 'work_overtime_yes': {
+      state.energy = Math.max(0, state.energy - 1);
+      const bonus = roundPrice(Math.max(40000, getNetWorth() * 0.12));
+      state.cash += bonus;
+      pushFeed(`💻 야근 투혼으로 특별 수당 ${formatWon(bonus)} 입금! (체력 -1)`, 'good', bonus);
+      pulseNetWorth();
+      break;
+    }
+    case 'work_overtime_no':
+      state.stats.nego += 1;
+      pushFeed('💻 정시 칼퇴 사수! 당근 거래에 집중하며 협상력이 올랐습니다. (협상 +1)', 'event');
+      break;
+    case 'go_fulltime':
+      state.job = '전업 당근러';
+      state.maxEnergy += 1;
+      state.energy = state.maxEnergy;
+      pushFeed('🔥 사표 제출! [🥕 전업 당근러]로 전향했습니다! 매일 최대 체력 +1 영구 증가!', 'event');
+      triggerFxBanner('🔥 전업 당근러 선언!! (체력 +1)', 'jackpot');
+      break;
+    case 'keep_job': {
+      state.stats.eye += 1;
+      const salary = 80000;
+      state.cash += salary;
+      pushFeed(`🏢 직장 병행을 선택했습니다. 소소한 월급 보너스 +${formatWon(salary)} & 안목 +1`, 'good', salary);
+      break;
+    }
+    case 'move_upgrade': {
+      const curIdx = NEIGHBORHOODS.findIndex((h) => h.id === state.neighborhoodId);
+      const nextHood = NEIGHBORHOODS[Math.min(NEIGHBORHOODS.length - 1, curIdx + 1)];
+      if (nextHood && nextHood.id !== state.neighborhoodId) {
+        state.neighborhoodId = nextHood.id;
+        generateListings();
+        pushFeed(`🚚 룸메이트 찬스로 [${nextHood.badge} ${nextHood.name}]에 조기 입성했습니다!!`, 'event');
+        triggerFxBanner(`🚚 ${nextHood.name} 깜짝 이사!!`, 'jackpot');
+      } else {
+        const bonus = 100000;
+        state.cash += bonus;
+        pushFeed(`🚚 이미 최고급 동네라 이사 지원금 ${formatWon(bonus)}을 챙겼습니다!`, 'good', bonus);
+      }
+      break;
+    }
+    case 'move_stay': {
+      const bonus = roundPrice(Math.max(30000, getNetWorth() * 0.08));
+      state.cash += bonus;
+      pushFeed(`🚚 현재 동네에 남기로 하고 친구에게 축하금 ${formatWon(bonus)}을 받았습니다!`, 'good', bonus);
+      break;
+    }
+    // 🔔 턴 도중 돌발 푸시 이벤트 처리
+    case 'mid_return_cash': {
+      state.temp = Number(clamp(state.temp + 4.0, 15, 99).toFixed(1));
+      if (Math.random() < 0.65) {
+        const thanks = 100000;
+        state.cash += thanks;
+        pushFeed(`😇 비상금 5만원을 돌려줬더니 감동한 판매자가 사례금 ${formatWon(thanks)}을 보냈습니다! (매너 +4.0°C)`, 'good', thanks);
+        triggerFxBanner(`😇 천사 등극!! 사례금 +${formatWon(thanks)}!`, 'jackpot');
+      } else {
+        pushFeed(`😇 비상금 5만원을 정직하게 돌려줬습니다. 동네에 미담이 퍼집니다! (매너 +4.0°C)`, 'good');
+        showToast('😇 매너온도 +4.0°C 대폭 상승!', 'good');
+      }
+      break;
+    }
+    case 'mid_keep_cash': {
+      state.cash += 50000;
+      state.temp = Number(clamp(state.temp - 5.0, 15, 99).toFixed(1));
+      pushFeed(`😈 비상금 50,000원을 모른 척 챙겼습니다... 찝찝한 소문이 돌며 매너온도 -5.0°C!`, 'bad', 50000);
+      triggerFxBanner(`😈 양심 팔고 +50,000원 (-5.0°C)`, 'disaster');
+      break;
+    }
+    case 'mid_ex_cool': {
+      state.stats.nego += 1;
+      state.temp = Number(clamp(state.temp + 1.0, 15, 99).toFixed(1));
+      pushFeed(`😎 전 애인에게 쿨하게 대처해 멘탈 승리! (협상 +1, 매너 +1.0°C)`, 'event');
+      break;
+    }
+    case 'mid_ex_bold': {
+      if (Math.random() < 0.5) {
+        const cash = roundPrice(Math.max(40000, getNetWorth() * 0.2));
+        state.cash += cash;
+        pushFeed(`💸 전 애인이 자존심 상한다며 진짜로 ${formatWon(cash)}을 입금하고 사갔습니다!! ㅋㅋㅋ`, 'good', cash);
+        triggerFxBanner(`💸 전 애인 쿨거래!! +${formatWon(cash)}!`, 'jackpot');
+      } else {
+        state.temp = Number(clamp(state.temp - 1.5, 15, 99).toFixed(1));
+        pushFeed(`💔 전 애인이 욕을 한 바가지 남기고 차단했습니다... (매너 -1.5°C)`, 'bad');
+        triggerFxBanner(`💔 전 애인에게 차단당함 (-1.5°C)`, 'disaster');
+      }
+      break;
+    }
+    case 'mid_viral_thanks': {
+      state.temp = Number(clamp(state.temp + 2.5, 15, 99).toFixed(1));
+      state.stats.luck += 1;
+      pushFeed(`📸 동네생활 인기글 등극! 정중한 감사 댓글로 매너 +2.5°C, 운 +1`, 'good');
+      break;
+    }
+    case 'mid_viral_promo': {
+      const tip = roundPrice(Math.max(30000, getNetWorth() * 0.1));
+      state.cash += tip;
+      state.stats.nego += 1;
+      pushFeed(`📢 인기글 화력으로 동네 단골들이 몰려 ${formatWon(tip)} 보너스 수익 & 협상 +1!`, 'good', tip);
+      break;
+    }
+    default:
+      pushFeed('조용히 지나갔습니다.', 'normal');
+  }
+
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+}
+
+function recoverMannerTemp() {
+  if (!consumeEnergy(2)) return;
+  state.temp = Number(clamp(state.temp + 4.5, 15, 99).toFixed(1));
+  pushFeed('🧹 동네 청소 봉사와 정중한 사과로 매너온도를 회복했습니다! (+4.5°C)', 'good');
+  showToast('😊 매너온도 복구 완료! 다시 거래할 수 있습니다.', 'good');
+  saveState();
+  renderAll();
+}
+
+function trainStat(statKey) {
+  if (!consumeEnergy(1)) return;
+  state.stats[statKey] += 1;
+  const names = { eye: '👁️ 안목', nego: '🗣️ 협상력', luck: '🍀 운' };
+  pushFeed(`📚 훈련 완료! ${names[statKey]} Lv.${state.stats[statKey]} 달성`, 'event');
+  showToast(`${names[statKey]} Lv.${state.stats[statKey]}!`, 'good');
+  saveState();
+  renderAll();
+}
+
+function moveNeighborhood(hoodId) {
+  const hood = NEIGHBORHOODS.find((h) => h.id === hoodId);
+  if (!hood || getNetWorth() < hood.unlockNetWorth) return;
+  state.neighborhoodId = hood.id;
+  generateListings();
+  pushFeed(`🚚 [${hood.name}]으로 활동 동네를 옮겼습니다! 더 큰 매물이 올라옵니다.`, 'event');
+  showToast(`🚚 ${hood.name} 도착!`, 'good');
+  saveState();
+  renderAll();
+}
+
+// 챌린지 종료 리포트
+function openEndChallengeModal(isPeriodEnd = false) {
+  const nw = getNetWorth();
+  const rankObj = FINAL_RANKS.find((r) => nw >= r.min) || FINAL_RANKS[FINAL_RANKS.length - 1];
+  const mult = (nw / state.startBase).toFixed(1);
+  const { year, season, seasonDay } = getSeasonInfo(state.day);
+
+  document.getElementById('summary-rank-badge').textContent = rankObj.rank;
+  document.getElementById('summary-title').textContent = isPeriodEnd
+    ? `🎉 ${state.maxTurns}턴 당근일지 완주! — ${rankObj.title}`
+    : `나의 당근일지 결산 — ${rankObj.title}`;
+  document.getElementById('summary-desc').textContent = rankObj.desc;
+  document.getElementById('sum-networth').textContent = formatWon(nw);
+  document.getElementById('sum-mult').textContent = `×${Number(mult).toLocaleString()}`;
+  document.getElementById('sum-days').textContent = `${Math.min(state.day, state.maxTurns || state.day)}턴 (${year}년차 ${season.name} ${seasonDay}일)`;
+  document.getElementById('sum-temp').textContent = `${state.temp.toFixed(1)}°C`;
+  document.getElementById('sum-trades').textContent = `${state.tradesCount} / ${state.bartersCount} / ${state.craftsCount}`;
+  document.getElementById('sum-scam').textContent = `${state.scamCount}회 / ${state.recoveredCount}회`;
+  document.getElementById('sum-collection').textContent = `${state.discoveredIds.length} / ${ITEMS_DB.length}`;
+
+  const cancelBtn = document.getElementById('btn-cancel-end');
+  cancelBtn.textContent = isPeriodEnd ? '🔥 기간 연장해서 계속하기' : '계속 거래하기';
+  cancelBtn.dataset.periodEnd = isPeriodEnd ? '1' : '0';
+
+  document.getElementById('summary-modal').classList.remove('hidden');
+}
+
+// =========================================
+// UI 렌더링
+// =========================================
+function getTempFace(temp) {
+  if (temp >= 65) return '🔥';
+  if (temp >= 50) return '🤩';
+  if (temp >= 40) return '😄';
+  if (temp >= 35) return '😊';
+  if (temp >= 30) return '😐';
+  return '🥶';
+}
+
+function renderAll() {
+  if (!state) return;
+
+  const hood = getCurrentNeighborhood();
+  const nw = getNetWorth();
+  const invTotal = state.inventory.reduce((s, it) => s + getItemCurrentValue(it), 0);
+  const mult = nw / state.startBase;
+  const phase = getCurrentPhase(nw);
+  const { year, season, seasonDay } = getSeasonInfo(state.day);
+
+  // 헤더
+  document.getElementById('hdr-turn').textContent =
+    state.maxTurns && !state.extended ? `Turn ${state.day} / ${state.maxTurns}` : `Turn ${state.day}`;
+  document.getElementById('hdr-hood-badge').textContent = hood.badge;
+  document.getElementById('hdr-hood-name').textContent = hood.name;
+  document.getElementById('hdr-date').textContent = `${year}년차 ${season.icon}${season.name}`;
+  document.getElementById('hdr-energy').textContent = `${state.energy}/${state.maxEnergy}`;
+  document.getElementById('hdr-temp').textContent = `${state.temp.toFixed(1)}°C`;
+  document.getElementById('hdr-temp-face').textContent = getTempFace(state.temp);
+  document.getElementById('hdr-temp-pill').classList.toggle('danger', isSuspended());
+
+  // HUD 스트립
+  document.getElementById('hud-phase').textContent = phase.name;
+  document.getElementById('hud-job').textContent = state.job === '전업 당근러' ? '🥕 전업 당근러' : '🏢 직장인';
+  document.getElementById('hud-mult').textContent = `×${mult >= 100 ? Math.round(mult).toLocaleString() : mult.toFixed(1)}`;
+  document.getElementById('stat-networth').textContent = formatWon(nw);
+  document.getElementById('stat-cash').textContent = formatWon(state.cash);
+  document.getElementById('stat-inv-val').textContent = formatWon(invTotal);
+  document.getElementById('stat-inv-count').textContent = state.inventory.length;
+  document.getElementById('inv-count-head').textContent = state.inventory.length;
+
+  document.getElementById('trend-badge').textContent = state.trend.badge;
+  document.getElementById('trend-title').textContent = state.trend.title;
+  document.getElementById('trend-desc').textContent = state.trend.desc;
+  document.getElementById('season-hint').textContent = `${season.icon} ${season.name}: ${season.desc}`;
+
+  // 최신 1줄 티커 & 수익 코치 & 이용제한 배너
+  if (state.feed.length > 0) {
+    document.getElementById('ticker-text').textContent = state.feed[0].text;
+  }
+  document.getElementById('coach-text').textContent = getCoachTip();
+  document.getElementById('suspend-banner').classList.toggle('hidden', !isSuspended());
+
+  // 스탯 & 경찰서
+  document.getElementById('pill-eye').textContent = state.stats.eye;
+  document.getElementById('pill-nego').textContent = state.stats.nego;
+  document.getElementById('pill-luck').textContent = state.stats.luck;
+  document.getElementById('train-eye-lv').textContent = `Lv.${state.stats.eye}`;
+  document.getElementById('train-nego-lv').textContent = `Lv.${state.stats.nego}`;
+  document.getElementById('train-luck-lv').textContent = `Lv.${state.stats.luck}`;
+
+  const policeWrap = document.getElementById('pill-police-wrap');
+  policeWrap.classList.toggle('hidden', state.policeCases.length === 0);
+  document.getElementById('pill-police').textContent = state.policeCases.length;
+
+  // 뱃지
+  const availCount = state.listings.filter((l) => !l.sold && !l.blocked).length;
+  document.getElementById('badge-market').textContent = availCount;
+  document.getElementById('badge-inv').textContent = state.inventory.length;
+  document.getElementById('m-badge-inv').textContent = state.inventory.length;
+
+  renderSparkline();
+  renderQuests();
+  renderLiveFeed();
+  renderMarketList();
+  renderInventoryAndCrafts();
+  renderAlbaAndCommunity();
+  renderContactsAndHoods();
+}
+
+// 📈 실시간 자산 추이 스파크라인 SVG 렌더링
+function renderSparkline() {
+  const svg = document.getElementById('sparkline-svg');
+  if (!svg || !state) return;
+  const hist = [...(state.netWorthHistory || [state.startBase || 100]), getNetWorth()];
+  const minVal = Math.min(...hist);
+  const maxVal = Math.max(...hist);
+  const range = Math.max(1, maxVal - minVal);
+  const w = 140;
+  const h = 42;
+  const pad = 4;
+
+  const pts = hist.map((v, idx) => {
+    const x = hist.length === 1 ? w / 2 : (idx / (hist.length - 1)) * (w - pad * 2) + pad;
+    const y = h - pad - ((v - minVal) / range) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+
+  const lastPt = pts[pts.length - 1].split(',');
+  const areaPts = `${pad},${h - pad} ${pts.join(' ')} ${lastPt[0]},${h - pad}`;
+
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="sparkGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ff6f0f" stop-opacity="0.45" />
+        <stop offset="100%" stop-color="#ff6f0f" stop-opacity="0.0" />
+      </linearGradient>
+    </defs>
+    <polygon points="${areaPts}" fill="url(#sparkGrad)" />
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#ff6f0f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="${lastPt[0]}" cy="${lastPt[1]}" r="3" fill="#ff922b" />
+  `;
+}
+
+// 🎯 진행형 퀘스트 렌더링 & 보상 수령
+function renderQuests() {
+  const container = document.getElementById('quest-strip');
+  if (!container || !state) return;
+  const claimed = state.claimedQuests || [];
+  const nw = getNetWorth();
+  const active = QUESTS_DB.filter((q) => !claimed.includes(q.id)).slice(0, 2);
+
+  if (active.length === 0) {
+    container.innerHTML = '';
+    return;
+  }
+
+  container.innerHTML = active
+    .map((q) => {
+      const cur = q.progress(state, nw);
+      const pct = clamp(Math.round((cur / q.goal) * 100), 0, 100);
+      const ready = cur >= q.goal;
+      const progText = q.goal >= 10000 ? `${formatWon(Math.min(cur, q.goal))} / ${formatWon(q.goal)}` : `${Math.min(cur, q.goal)} / ${q.goal}`;
+      return `
+      <div class="quest-card ${ready ? 'ready' : ''}">
+        <div class="quest-info">
+          <div class="quest-title">🎯 ${q.title} <span style="font-size:11px;color:var(--carrot);">${progText}</span></div>
+          <div class="quest-sub">${q.desc} · 보상: <strong>${q.rewardText}</strong></div>
+          <div class="quest-bar"><div class="quest-bar-fill" style="width:${pct}%;"></div></div>
+        </div>
+        ${
+          ready
+            ? `<button class="btn btn-primary btn-xs" onclick="claimQuest('${q.id}')">🎁 보상 받기</button>`
+            : `<span style="font-size:11px;font-weight:800;color:var(--text-muted);">${pct}%</span>`
+        }
+      </div>
+    `;
+    })
+    .join('');
+}
+
+function claimQuest(questId) {
+  const q = QUESTS_DB.find((x) => x.id === questId);
+  if (!q) return;
+  if (!state.claimedQuests) state.claimedQuests = [];
+  if (state.claimedQuests.includes(q.id)) return;
+  if (q.progress(state, getNetWorth()) < q.goal) return;
+
+  state.claimedQuests.push(q.id);
+  q.applyReward(state);
+  pushFeed(`🎯 퀘스트 완료! [${q.title}] 보상 수령 (${q.rewardText})`, 'good');
+  triggerFxBanner(`🎯 퀘스트 완료! ${q.rewardText}`, 'jackpot');
+  pulseNetWorth();
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+}
+
+// 📋 커뮤니티·방송 공유용 결과 영수증 복사
+function copySummaryToClipboard() {
+  const nw = getNetWorth();
+  const rankObj = FINAL_RANKS.find((r) => nw >= r.min) || FINAL_RANKS[FINAL_RANKS.length - 1];
+  const mult = (nw / state.startBase).toFixed(1);
+  const text = [
+    `🥕 [나의 당근일지] 최종 결산 영수증`,
+    `━━━━━━━━━━━━━━━━━━`,
+    `🏆 등급: ${rankObj.rank} (${rankObj.title})`,
+    `💰 최종 자산: ${formatWon(nw)} (×${Number(mult).toLocaleString()}배)`,
+    `📅 진행 기간: ${state.day}턴 · ${getCurrentNeighborhood().name} · ${state.job}`,
+    `🌡️ 최종 매너온도: ${state.temp.toFixed(1)}°C`,
+    `🔄 총 거래 ${state.tradesCount}회 (물물교환 ${state.bartersCount}회 / 조합 ${state.craftsCount}회)`,
+    `🚨 사기 피해 ${state.scamCount}회 / 경찰 검거 회수 ${state.recoveredCount}회`,
+    `━━━━━━━━━━━━━━━━━━`,
+  ].join('\n');
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => showToast('📋 결과 영수증이 복사되었습니다! 침하하/커뮤니티에 붙여넣기 하세요!', 'good'),
+      () => showToast('복사에 실패했습니다.', 'bad')
+    );
+  } else {
+    showToast('클립보드 복사를 지원하지 않는 환경입니다.', 'bad');
+  }
+}
+
+function renderLiveFeed() {
+  const el = document.getElementById('live-feed');
+  el.innerHTML = state.feed
+    .map((f) => {
+      let deltaHtml = '';
+      if (f.delta !== null && f.delta !== 0) {
+        const cls = f.delta > 0 ? 'pos' : 'neg';
+        const sign = f.delta > 0 ? '+' : '';
+        deltaHtml = `<span class="feed-delta ${cls}">${sign}${formatWon(f.delta)}</span>`;
+      }
+      return `
+      <div class="feed-card ${f.type}">
+        <div class="feed-top">
+          <span class="feed-day">${f.dayLabel}</span>
+          ${deltaHtml}
+        </div>
+        <div class="feed-msg">${f.text}</div>
+      </div>
+    `;
+    })
+    .join('');
+}
+
+function renderMarketList() {
+  const container = document.getElementById('market-list');
+  const active = state.listings.filter((l) => !l.sold && !l.blocked);
+  if (active.length === 0) {
+    container.innerHTML = `<div class="empty-state">오늘 매물이 모두 거래되었어요! [새로고침]하거나 [다음 날]로 넘어가 보세요 🥕</div>`;
+    return;
+  }
+
+  container.innerHTML = active
+    .map((l) => {
+      const hint = getAppraisalHint(l);
+      let chipCls = '';
+      if (l.isFlashDeal || l.trait.id === 'urgent_gem' || l.trait.id === 'mint' || l.trait.scamType === 'brick') chipCls = 'hot';
+      else if (l.trait.needsAppraisal) chipCls = 'mystery';
+
+      const catInfo = CATEGORIES[l.cat] || { name: '기타' };
+      const partTag = l.isPart ? `<span class="trait-chip part">🧩 조합 부품</span>` : '';
+      const flashCls = l.isFlashDeal ? 'mystery-box-card' : '';
+
+      return `
+      <div class="item-card ${flashCls}">
+        <div class="item-thumb">
+          <span>${l.emoji}</span>
+          <span class="tier-tag">T${l.tier}</span>
+        </div>
+        <div class="item-body">
+          <div class="item-top-row">
+            <span class="item-title">${l.name}</span>
+            <div style="display:flex;gap:4px;">
+              ${partTag}
+              <span class="trait-chip ${chipCls}">${l.trait.label}</span>
+            </div>
+          </div>
+          <div class="item-meta">${catInfo.name} · ${l.minutesAgo}분 전 · ${l.persona.avatar} ${l.persona.name} (${l.sellerTemp}°C)</div>
+          <div class="item-clue">"${l.trait.clue}"</div>
+          <div class="item-price-row">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="item-price">${l.askPrice === 0 ? '🎁 무료나눔 (0원)' : formatWon(l.askPrice)}</span>
+              ${hint.badge ? `<span class="deal-pill ${hint.badgeCls}">${hint.badge}</span>` : ''}
+            </div>
+            <span class="est-hint" style="${hint.cls === 'warn' ? 'color:var(--red);' : ''}">${hint.text}</span>
+          </div>
+          <div class="item-actions">
+            <button class="btn btn-primary btn-sm" onclick="openBuyChat('${l.uid}')">
+              ${l.askPrice === 0 ? '🏃 선착순 나눔 신청하기' : '💬 채팅 · 네고 / 물물교환'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    })
+    .join('');
+}
+
+function renderAlbaAndCommunity() {
+  const curPhase = getCurrentPhase().id;
+  document.getElementById('alba-list').innerHTML = ALBA_JOBS.map((j) => {
+    const locked = curPhase < j.minPhase;
+    return `
+      <div class="contact-card ${locked ? 'locked' : ''}">
+        <div class="contact-info">
+          <strong>${j.title}</strong>
+          <p>${j.desc}</p>
+          <p style="color:var(--carrot);font-weight:700;margin-top:2px;">
+            일당 ${formatWon(j.pay)} (+랜덤 팁) · 체력 ⚡${j.energy}
+          </p>
+        </div>
+        <button class="btn btn-primary btn-sm" ${locked ? 'disabled' : ''} onclick="doAlbaJob('${j.id}')">
+          ${locked ? `${j.minPhase}단계 해금` : '지원하기'}
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('community-list').innerHTML = COMMUNITY_ACTIONS.map((a) => `
+    <div class="contact-card">
+      <div class="contact-info">
+        <strong>${a.title}</strong>
+        <p>${a.desc}</p>
+      </div>
+      <button class="btn btn-outline btn-sm" onclick="doCommunityAction('${a.id}')">
+        참여 (⚡${a.energy})
+      </button>
+    </div>
+  `).join('');
+}
+
+function renderInventoryAndCrafts() {
+  // 조합 가능 체크
+  const crafts = getAvailableCrafts();
+  const craftSection = document.getElementById('craft-section');
+  craftSection.classList.toggle('hidden', crafts.length === 0);
+  if (crafts.length > 0) {
+    document.getElementById('craft-list').innerHTML = crafts
+      .map((rec) => {
+        const res = ITEMS_DB.find((x) => x.id === rec.resultId);
+        return `
+        <div class="craft-row">
+          <div>
+            <strong>${res.emoji} ${rec.name} (추정 ${formatWon(res.baseValue)})</strong>
+            <span>${rec.desc}</span>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="executeCraft('${rec.id}')">조합하기</button>
+        </div>
+      `;
+      })
+      .join('');
+  }
+
+  const container = document.getElementById('inventory-list');
+  if (state.inventory.length === 0) {
+    container.innerHTML = `<div class="empty-state">창고가 비어 있습니다. [동네 매물]에서 꿀매물을 찾아보세요!</div>`;
+    return;
+  }
+
+  container.innerHTML = state.inventory
+    .map((it) => {
+      const curVal = getItemCurrentValue(it);
+      const trendMult = getTrendMultiplier(it.cat);
+      const trendTag =
+        trendMult > 1.05
+          ? `<span class="trait-chip good">📈 +${Math.round((trendMult - 1) * 100)}%</span>`
+          : trendMult < 0.95
+          ? `<span class="trait-chip warn">📉 ${Math.round((trendMult - 1) * 100)}%</span>`
+          : '';
+
+      return `
+      <div class="item-card">
+        <div class="item-thumb">
+          <span>${it.emoji}</span>
+          <span class="tier-tag">T${it.tier}</span>
+        </div>
+        <div class="item-body">
+          <div class="item-top-row">
+            <span class="item-title">${it.name}</span>
+            <div style="display:flex;gap:4px;">
+              <span class="trait-chip">${it.note}</span>
+              ${trendTag}
+            </div>
+          </div>
+          <div class="item-meta">매입 기준가: ${formatWon(it.boughtPrice)}</div>
+          <div class="item-price-row" style="margin-top:4px;">
+            <div>
+              <span class="item-price">${it.needsAppraisal ? '감정 필요 🔍' : `추정가 ${formatWon(curVal)}`}</span>
+              ${
+                !it.needsAppraisal
+                  ? (() => {
+                      const diff = curVal - it.boughtPrice;
+                      const cls = diff >= 0 ? 'pos' : 'neg';
+                      const sign = diff >= 0 ? '+' : '';
+                      return `<span class="profit-tag ${cls}">예상 ${sign}${formatWon(diff)}</span>`;
+                    })()
+                  : ''
+              }
+            </div>
+          </div>
+          <div class="item-actions">
+            <button class="btn btn-primary btn-sm" onclick="openSellChat('${it.uid}')">🥕 판매 / 교환받기</button>
+            ${!it.polished ? `<button class="btn btn-outline btn-sm" onclick="polishItem('${it.uid}')">✨ 광택·손질 (⚡1)</button>` : ''}
+            ${it.needsAppraisal ? `<button class="btn btn-outline btn-sm" onclick="appraiseItem('${it.uid}')">🔍 진품 감정 (⚡1)</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+    })
+    .join('');
+}
+
+function renderContactsAndHoods() {
+  const nw = getNetWorth();
+  document.getElementById('contacts-list').innerHTML = CONTACTS_DB.map((c) => {
+    const unlocked = hasContact(c.id);
+    return `
+      <div class="contact-card ${unlocked ? 'unlocked' : 'locked'}">
+        <div class="contact-info">
+          <strong>${c.emoji} ${c.name} ${unlocked ? '✅' : '🔒'}</strong>
+          <p>${unlocked ? c.perk : `해금 조건: ${c.unlockDesc}`}</p>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('neighborhood-list').innerHTML = NEIGHBORHOODS.map((h) => {
+    const isCurrent = h.id === state.neighborhoodId;
+    const unlocked = nw >= h.unlockNetWorth;
+    return `
+      <div class="hood-card ${isCurrent ? 'active' : ''} ${!unlocked ? 'locked' : ''}">
+        <div class="hood-info">
+          <strong>${h.badge} ${h.name} ${isCurrent ? '(활동 중)' : ''}</strong>
+          <p>${h.desc}</p>
+          <p style="color:var(--carrot);font-weight:700;margin-top:2px;">
+            ${h.unlockNetWorth === 0 ? '기본 동네' : `필요 자산 ${formatWon(h.unlockNetWorth)}`} · 판매 보너스 +${Math.round((h.richBonus - 1) * 100)}%
+          </p>
+        </div>
+        <div>
+          ${
+            isCurrent
+              ? `<span class="trait-chip hot">거주 중</span>`
+              : `<button class="btn btn-sm ${unlocked ? 'btn-primary' : 'btn-secondary'}" ${!unlocked ? 'disabled' : ''} onclick="moveNeighborhood('${h.id}')">${unlocked ? '이사' : '잠김'}</button>`
+          }
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// 탭 전환 (데스크탑 & 모바일 통합)
+function switchDesktopTab(tabName) {
+  document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
+  document.querySelectorAll('.m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.mtab === tabName));
+  document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tabName}`));
+}
+
+function switchMobileTab(mTab) {
+  document.querySelectorAll('.m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.mtab === mTab));
+  const feedPane = document.getElementById('pane-feed');
+  const actionPane = document.querySelector('.action-pane');
+
+  if (mTab === 'feed') {
+    feedPane.classList.add('mobile-active');
+    actionPane.classList.add('mobile-hidden');
+  } else {
+    feedPane.classList.remove('mobile-active');
+    actionPane.classList.remove('mobile-hidden');
+    switchDesktopTab(mTab);
+  }
+}
+
+function startGame(useSaved = false) {
+  if (useSaved) state = loadSavedState();
+  if (!state) {
+    state = createNewState(selectedStartMode);
+    generateListings();
+    saveState();
+  }
+  document.getElementById('start-screen').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  renderAll();
+}
+
+function init() {
+  const hof = loadHof();
+  if (hof) {
+    document.getElementById('hof-banner').classList.remove('hidden');
+    document.getElementById('hof-best-val').textContent = formatWon(hof.netWorth);
+    document.getElementById('hof-best-rank').textContent = `${hof.rank} · ${hof.days}일`;
+  }
+
+  const saved = loadSavedState();
+  const continueBtn = document.getElementById('btn-continue-game');
+  if (saved) {
+    continueBtn.classList.remove('hidden');
+    const savedNw = saved.cash + saved.inventory.reduce((s, i) => s + i.realValue, 0);
+    continueBtn.textContent = `이전 기록 이어하기 (Day ${saved.day} · ${formatWon(savedNw)})`;
+  }
+
+  document.querySelectorAll('.dur-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.dur-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedMaxTurns = Number(btn.dataset.turns) || 30;
+    });
+  });
+
+  document.querySelectorAll('.pick-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.pick-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedStartMode = btn.dataset.start;
+    });
+  });
+
+  document.getElementById('btn-start-game').addEventListener('click', () => {
+    state = null;
+    startGame(false);
+  });
+  continueBtn.addEventListener('click', () => startGame(true));
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchDesktopTab(btn.dataset.tab));
+  });
+  document.querySelectorAll('.m-nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchMobileTab(btn.dataset.mtab));
+  });
+
+  document.getElementById('btn-neighborhood').addEventListener('click', () => {
+    switchMobileTab('growth');
+    switchDesktopTab('growth');
+  });
+
+  document.getElementById('btn-refresh-market').addEventListener('click', () => {
+    if (!consumeEnergy(1)) return;
+    generateListings();
+    pushFeed('🔄 동네 매물을 새로고침했습니다.', 'normal');
+    saveState();
+    renderAll();
+  });
+
+  document.getElementById('btn-next-day').addEventListener('click', nextDay);
+  document.getElementById('btn-recover-temp').addEventListener('click', recoverMannerTemp);
+  document.getElementById('btn-close-chat').addEventListener('click', closeChatModal);
+
+  document.querySelectorAll('[data-train]').forEach((btn) => {
+    btn.addEventListener('click', () => trainStat(btn.dataset.train));
+  });
+
+  // 챌린지 종료하기
+  document.getElementById('btn-end-challenge').addEventListener('click', () => openEndChallengeModal(false));
+  document.getElementById('btn-copy-summary').addEventListener('click', copySummaryToClipboard);
+  document.getElementById('btn-cancel-end').addEventListener('click', (e) => {
+    if (e.currentTarget.dataset.periodEnd === '1') {
+      state.extended = true;
+      showToast('🔥 기간 연장 모드 돌입! 원하는 만큼 계속 이어가세요!', 'good');
+      saveState();
+      renderAll();
+    }
+    document.getElementById('summary-modal').classList.add('hidden');
+  });
+  document.getElementById('btn-confirm-end').addEventListener('click', () => {
+    const nw = getNetWorth();
+    const rankObj = FINAL_RANKS.find((r) => nw >= r.min) || FINAL_RANKS[FINAL_RANKS.length - 1];
+    saveHof(nw, rankObj.rank, state.day);
+    localStorage.removeItem(SAVE_KEY);
+    state = null;
+    document.getElementById('summary-modal').classList.add('hidden');
+    document.getElementById('app').classList.add('hidden');
+    document.getElementById('start-screen').classList.remove('hidden');
+    document.getElementById('btn-continue-game').classList.add('hidden');
+    const updatedHof = loadHof();
+    if (updatedHof) {
+      document.getElementById('hof-banner').classList.remove('hidden');
+      document.getElementById('hof-best-val').textContent = formatWon(updatedHof.netWorth);
+      document.getElementById('hof-best-rank').textContent = `${updatedHof.rank} · ${updatedHof.days}일`;
+    }
+  });
+}
+
+window.addEventListener('DOMContentLoaded', init);
