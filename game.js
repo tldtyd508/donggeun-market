@@ -101,6 +101,20 @@ function isVehicleOrRealEstate(item) {
   return item && item.cat === 'vehicle';
 }
 
+function getMannerTier(temp = state ? state.temp : 36.5) {
+  return MANNER_TIERS.find((t) => temp >= t.min) || MANNER_TIERS[MANNER_TIERS.length - 1];
+}
+
+function getNextMannerTier(temp = state ? state.temp : 36.5) {
+  const higher = [...MANNER_TIERS].reverse().find((t) => t.min > temp);
+  return higher || null;
+}
+
+function getCurrentVehicle() {
+  const vid = (state && state.vehicleId) || 'walk';
+  return VEHICLES_DB.find((v) => v.id === vid) || VEHICLES_DB[0];
+}
+
 function showToast(msg, type = '') {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
@@ -250,8 +264,9 @@ function createNewState(mode) {
     job: '직장인',
     startBase: mode === 'clip' ? 100 : 1000,
     cash: mode === 'clip' ? 0 : 1000,
-    energy: 4,
-    maxEnergy: 4,
+    vehicleId: 'walk',
+    energy: 2,
+    maxEnergy: 2,
     temp: 36.5,
     phaseId: 1,
     stats: { eye: 1, nego: 1, copy: 1, luck: 1 },
@@ -531,46 +546,81 @@ function generateListings() {
 
 function getAppraisalHint(listing) {
   const eyePower = state.stats.eye + (hasContact('appraiser_lee') ? 1 : 0);
-  if (listing.trait.scamType && (eyePower >= 3 || Math.random() < eyePower * 0.25)) {
+
+  // 현장에서 직접 실물을 보고 온 매물은 100% 정확한 정보 공개!
+  if (listing.inspected) {
+    if (listing.trait.scamType) {
+      return {
+        text: '🔍 현장 확인 완료: 고장·사기 매물 확인됨!',
+        badge: '⚠️ 사기 확정',
+        badgeCls: 'bad',
+        cls: 'warn',
+      };
+    }
+    const exactVal = roundPrice(listing.realValue * getTrendMultiplier(listing.cat));
+    return {
+      text: `🔍 실물 확인 완료 — 실제 가치 약 ${formatWon(exactVal)}`,
+      badge: exactVal > listing.askPrice * 1.1 ? '🔥 검증된 꿀매물' : '✅ 실물 확인됨',
+      badgeCls: exactVal > listing.askPrice * 1.1 ? 'great' : 'ok',
+      cls: 'normal',
+    };
+  }
+
+  // 안목 Lv.7 이상: 사기·하자 간파 경고 해금!
+  if (listing.trait.scamType && eyePower >= 7) {
     return {
       text:
         listing.trait.scamType === 'brick'
-          ? '⚠️ 선입금 택배 사기 의심! (직거래/안전결제 권장)'
-          : '⚠️ 침수·하자 숨김 의심 매물!',
+          ? '⚠️ 안목 간파: 선입금 택배 사기 의심! (직거래/안전결제 필수)'
+          : '⚠️ 안목 간파: 침수·하자 숨김 의심 매물!',
       badge: '⚠️ 사기 주의',
       badgeCls: 'bad',
       cls: 'warn',
     };
   }
+
   if (listing.trait.needsAppraisal) {
     return {
-      text: '🔍 진품 여부 미확인 (구매 후 감정 시 대박/쪽박)',
-      badge: '🔍 감정 도박',
+      text: '🔍 진품 여부 미확인 (구매 후 감정 필요)',
+      badge: eyePower >= 3 ? '🔍 감정 도박' : '',
       badgeCls: 'ok',
       cls: 'mystery',
     };
   }
 
+  // 안목 Lv.1~2: 시세 정보 비공개! (본문 단서와 직감으로 판단 → 안목 레벨링 투자 유도)
+  if (eyePower < 3) {
+    return {
+      text: '👁️ 시세 불명 (안목 Lv.3부터 추정 시세 해금)',
+      badge: '',
+      badgeCls: 'ok',
+      cls: 'normal',
+    };
+  }
+
   const trendVal = listing.realValue * getTrendMultiplier(listing.cat);
-  const marginError = clamp(0.24 - eyePower * 0.04, 0.05, 0.22);
+  const marginError = clamp(0.28 - (eyePower - 2) * 0.035, 0.06, 0.24);
   const estLow = roundPrice(trendVal * (1 - marginError));
   const estHigh = roundPrice(trendVal * (1 + marginError));
   const diffPct = Math.round(((trendVal - listing.askPrice) / Math.max(100, trendVal)) * 100);
 
+  // 안목 Lv.5 이상: 꿀매물/비쌈 배지 해금!
   let badge = '';
   let badgeCls = 'ok';
-  if (diffPct >= 18) {
-    badge = `🔥 꿀매물 (시세 대비 ~${diffPct}% 저렴)`;
-    badgeCls = 'great';
-  } else if (diffPct >= 5) {
-    badge = `✨ 시세보다 ~${diffPct}% 저렴`;
-    badgeCls = 'ok';
-  } else if (diffPct <= -10) {
-    badge = `💸 시세보다 +${Math.abs(diffPct)}% 비쌈`;
-    badgeCls = 'bad';
-  } else {
-    badge = '⚖️ 적정 시세 (네고 추천)';
-    badgeCls = 'ok';
+  if (eyePower >= 5) {
+    if (diffPct >= 18) {
+      badge = `🔥 꿀매물 (~${diffPct}% 저렴)`;
+      badgeCls = 'great';
+    } else if (diffPct >= 5) {
+      badge = `✨ ~${diffPct}% 저렴`;
+      badgeCls = 'ok';
+    } else if (diffPct <= -10) {
+      badge = `💸 시세보다 +${Math.abs(diffPct)}%`;
+      badgeCls = 'bad';
+    } else {
+      badge = '⚖️ 적정 시세';
+      badgeCls = 'ok';
+    }
   }
 
   return {
@@ -718,7 +768,8 @@ function openBuyChat(listingUid) {
   if (!listing || listing.sold || listing.blocked) return;
 
   const defaultMethod = isDigitalGift(listing) ? 'online' : 'direct';
-  const startAffinity = clamp(45 + Math.round((state.temp - 36.5) * 0.8), 25, 70);
+  const tempBonus = state.temp >= 70 ? 18 : state.temp >= 50 ? 12 : state.temp >= 42 ? 8 : state.temp < 36.5 ? -10 : 0;
+  const startAffinity = clamp(42 + tempBonus + randInt(-6, 6), 20, 72);
   activeChat = {
     mode: 'buy',
     listing,
@@ -727,12 +778,13 @@ function openBuyChat(listingUid) {
     selectedBarterUid: state.inventory.length > 0 ? state.inventory[0].uid : null,
     barterTriedUids: [],
     affinity: startAffinity,
+    chatExchanges: 0,
     vnStage: 0,
     affinityDiscountApplied: false,
     negoTries: 0,
     closed: false,
     messages: [
-      { who: 'system', text: `${listing.persona.name}님과의 동근 채팅이 시작되었습니다. 대화로 호감도를 높여보세요!` },
+      { who: 'system', text: `${listing.persona.name}님과의 채팅이 시작되었습니다. 먼저 대화로 거래 가능 여부를 확인하세요!` },
       { who: 'other', text: listing.persona.greeting },
     ],
   };
@@ -941,14 +993,17 @@ function renderChatModal() {
       `;
     }
 
+    const needChatFirst = (activeChat.chatExchanges || 0) < 1;
     const buyLabel = invFull
       ? '창고 가득 참'
+      : needChatFirst
+      ? '💬 먼저 위 추천 문구/채팅으로 인사하세요'
       : isFreeShare
       ? '🎁 무료나눔 받기 (⚡1)'
       : method === 'online'
       ? `📲 구매 ${formatWon(totalCost)}`
       : method === 'direct'
-      ? `🤝 ${isVeh ? '현장 계약' : '직거래'} ${formatWon(totalCost)}`
+      ? `🚶 ${isVeh ? '현장 방문·계약' : '직거래 만나기'} ${formatWon(totalCost)}`
       : method === 'parcel'
       ? `📦 택배 ${formatWon(totalCost)}`
       : `🛡️ 안전결제 ${formatWon(totalCost)}`;
@@ -977,6 +1032,7 @@ function renderChatModal() {
       `;
     }
 
+    const canInspect = !isFreeShare && !isDigital && !l.inspected && activeChat.currentPrice >= 100000;
     const showBarterToggle = !isFreeShare && state.inventory.length > 0;
     const barterDrawerHtml =
       showBarterToggle && activeChat.showBarterDrawer
@@ -993,9 +1049,14 @@ function renderChatModal() {
       ${barterDrawerHtml}
       <div class="chat-deal-dock">
         ${methodSelectHtml}
-        <button class="btn btn-primary btn-sm" style="flex:1;" id="btn-buy-now" ${!canAfford || invFull ? 'disabled' : ''}>
+        <button class="btn btn-primary btn-sm" style="flex:1;" id="btn-buy-now" ${!canAfford || invFull || needChatFirst ? 'disabled' : ''}>
           ${buyLabel}
         </button>
+        ${
+          canInspect
+            ? `<button class="btn btn-secondary btn-sm" id="btn-inspect-first" title="사기 전에 실물만 먼저 보고 오기">🔍 실물확인</button>`
+            : ''
+        }
         ${
           showBarterToggle
             ? `<button class="btn btn-outline btn-sm" id="btn-toggle-barter">${activeChat.showBarterDrawer ? '닫기' : '🔄 교환'}</button>`
@@ -1005,6 +1066,8 @@ function renderChatModal() {
     `;
 
     document.getElementById('btn-buy-now').onclick = executeCashBuy;
+    const inspectBtn = document.getElementById('btn-inspect-first');
+    if (inspectBtn) inspectBtn.onclick = inspectHighValueListing;
     const toggleBarterBtn = document.getElementById('btn-toggle-barter');
     if (toggleBarterBtn) {
       toggleBarterBtn.onclick = () => {
@@ -1178,8 +1241,28 @@ function pickVnChoice(choiceId) {
 
   const { listing } = activeChat;
   const persona = listing.persona;
+  activeChat.chatExchanges = (activeChat.chatExchanges || 0) + 1;
 
   activeChat.messages.push({ who: 'me', text: ch.myText });
+
+  // 랜덤 변수: 매너온도 50°C 미만이면 10% 확률로 타인이 먼저 예약 선점! (Turn 1 튜토리얼 매물 제외)
+  if (state.day > 1 && state.temp < 50 && Math.random() < 0.1) {
+    listing.blocked = true;
+    activeChat.closed = true;
+    activeChat.messages.push({
+      who: 'other',
+      text: '앗 죄송해요 ㅠㅠ 방금 다른 분이 먼저 예약금 걸고 예약하셨네요! 다음에 또 거래해요.',
+    });
+    activeChat.messages.push({
+      who: 'system',
+      text: '💨 다른 이웃이 먼저 예약해 매물이 마감되었습니다. (매너온도 50°C+ 시 예약 우선권!)',
+    });
+    pushFeed(`💨 [${listing.name}] 채팅 도중 다른 사람에게 예약 선점당했습니다.`, 'normal');
+    saveState();
+    renderChatModal();
+    renderAll();
+    return;
+  }
 
   // 사기꾼에게 날카로운 질문을 던진 경우!
   if (ch.isScamCheck && listing.trait.scamType) {
@@ -1201,14 +1284,18 @@ function pickVnChoice(choiceId) {
     return;
   }
 
-  // 성격별 호감도 변화 + 협상력 보정
-  const rawDelta = ch.delta[persona.id] ?? 10;
-  const negoAdj = rawDelta > 0 ? Math.round(state.stats.nego * 1.5) : 0;
-  const delta = rawDelta + negoAdj;
+  // 성격별 호감도 변화 + 랜덤 기분 변수(어르고 달래면 다 되는 문제 해결!)
+  const rawDelta = ch.delta[persona.id] ?? 8;
+  const randomMood = randInt(-7, 5);
+  const negoAdj = rawDelta > 0 ? Math.round(state.stats.nego * 1.0) : 0;
+  const delta = rawDelta + negoAdj + randomMood;
   activeChat.affinity = clamp(activeChat.affinity + delta, 0, 100);
   activeChat.vnStage += 1;
 
-  const replyText = ch.replies[persona.id] || '네, 알겠습니다.';
+  const replyText =
+    randomMood <= -6
+      ? '음, 요즘 연락이 너무 많이 와서 좀 피곤하네요. 살 거면 빨리 정해주세요.'
+      : ch.replies[persona.id] || '네, 알겠습니다.';
   activeChat.messages.push({ who: 'other', text: replyText });
   activeChat.messages.push({
     who: 'system',
@@ -1219,32 +1306,25 @@ function pickVnChoice(choiceId) {
   if (activeChat.affinity <= 15) {
     listing.blocked = true;
     activeChat.closed = true;
-    state.temp = Number(clamp(state.temp - 1.0, 15, 99).toFixed(1));
+    state.temp = Number(clamp(state.temp - 1.8, 15, 99).toFixed(1));
     activeChat.messages.push({ who: 'other', text: persona.angryMsg });
-    activeChat.messages.push({ who: 'system', text: '🚫 대화 분위기가 험악해져 차단당했습니다! (매너온도 -1.0°C)' });
-    pushFeed(`🚫 [${listing.name}] 채팅 중 말실수로 차단당했습니다. (매너온도 -1.0°C)`, 'bad');
-  } else if (activeChat.affinity >= 80 && !activeChat.affinityDiscountApplied && activeChat.currentPrice > 100) {
-    // 😍 호감도 80% 이상 달성! 파격 호감 할인 발동!
+    activeChat.messages.push({ who: 'system', text: '🚫 대화 분위기가 험악해져 차단당했습니다! (매너온도 -1.8°C)' });
+    pushFeed(`🚫 [${listing.name}] 채팅 중 말실수로 차단당했습니다. (매너온도 -1.8°C)`, 'bad');
+  } else if (activeChat.affinity >= 85 && !activeChat.affinityDiscountApplied && activeChat.currentPrice > 100 && Math.random() < 0.7) {
+    // 😍 호감도 85%+ 달성 시 확률적으로 14% 호감 할인!
     activeChat.affinityDiscountApplied = true;
     state.negoSuccessCount = (state.negoSuccessCount || 0) + 1;
-    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * 0.74));
+    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * 0.86));
     activeChat.currentPrice = discounted;
     activeChat.messages.push({
       who: 'other',
-      text: `이웃님이랑 대화하니까 기분이 너무 좋네요! 특별히 ${formatWon(discounted)}에 쿨하게 드릴게요 💕`,
+      text: `매너가 너무 좋으시네요! 기분 좋게 ${formatWon(discounted)}까지 맞춰드릴게요 😊`,
     });
     activeChat.messages.push({
       who: 'system',
-      text: `😍 호감도 MAX 보너스! 판매자가 먼저 가격을 ${formatWon(discounted)}로 낮춰줬습니다!`,
+      text: `😍 높은 호감도 보너스! 판매자가 가격을 ${formatWon(discounted)}로 낮춰줬습니다!`,
     });
-    triggerFxBanner(`😍 호감도 대성공!! 파격 할인!`, 'jackpot');
-  } else if (ch.discountAttempt && activeChat.affinity >= 60 && activeChat.currentPrice > 100) {
-    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * (1 - ch.discountAttempt)));
-    activeChat.currentPrice = discounted;
-    activeChat.messages.push({
-      who: 'system',
-      text: `💬 말발로 가격을 ${formatWon(discounted)}까지 낮췄습니다!`,
-    });
+    triggerFxBanner(`😍 호감 할인!! ${formatWon(discounted)}!`, 'jackpot');
   }
 
   saveState();
@@ -1273,6 +1353,7 @@ function parseKoreanPrice(text) {
 // ✍️ 실제 유저 자유 채팅 입력 파싱 & 미연시/네고 반응!
 function handleFreeTextChat(text) {
   if (!activeChat || activeChat.mode !== 'buy' || activeChat.closed) return;
+  activeChat.chatExchanges = (activeChat.chatExchanges || 0) + 1;
   const { listing } = activeChat;
   const persona = listing.persona;
 
@@ -1357,8 +1438,8 @@ function handleFreeTextChat(text) {
 function applyAffinityDelta(delta, replyText) {
   const { listing } = activeChat;
   const persona = listing.persona;
-  const negoAdj = delta > 0 ? Math.round(state.stats.nego * 1.2) : 0;
-  const finalDelta = delta + negoAdj;
+  const negoAdj = delta > 0 ? Math.round(state.stats.nego * 0.8) : 0;
+  const finalDelta = delta + negoAdj + randInt(-4, 4);
   activeChat.affinity = clamp(activeChat.affinity + finalDelta, 0, 100);
   activeChat.messages.push({ who: 'other', text: replyText });
   activeChat.messages.push({
@@ -1369,24 +1450,24 @@ function applyAffinityDelta(delta, replyText) {
   if (activeChat.affinity <= 15) {
     listing.blocked = true;
     activeChat.closed = true;
-    state.temp = Number(clamp(state.temp - 1.0, 15, 99).toFixed(1));
+    state.temp = Number(clamp(state.temp - 1.8, 15, 99).toFixed(1));
     activeChat.messages.push({ who: 'other', text: persona.angryMsg });
-    activeChat.messages.push({ who: 'system', text: '🚫 대화 분위기가 험악해져 차단당했습니다! (매너온도 -1.0°C)' });
-    pushFeed(`🚫 [${listing.name}] 채팅 중 차단당했습니다. (매너온도 -1.0°C)`, 'bad');
-  } else if (activeChat.affinity >= 80 && !activeChat.affinityDiscountApplied && activeChat.currentPrice > 100) {
+    activeChat.messages.push({ who: 'system', text: '🚫 대화 분위기가 험악해져 차단당했습니다! (매너온도 -1.8°C)' });
+    pushFeed(`🚫 [${listing.name}] 채팅 중 차단당했습니다. (매너온도 -1.8°C)`, 'bad');
+  } else if (activeChat.affinity >= 85 && !activeChat.affinityDiscountApplied && activeChat.currentPrice > 100 && Math.random() < 0.7) {
     activeChat.affinityDiscountApplied = true;
     state.negoSuccessCount = (state.negoSuccessCount || 0) + 1;
-    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * 0.74));
+    const discounted = Math.max(100, roundPrice(activeChat.currentPrice * 0.86));
     activeChat.currentPrice = discounted;
     activeChat.messages.push({
       who: 'other',
-      text: `이웃님이랑 대화하니까 기분이 너무 좋네요! 특별히 ${formatWon(discounted)}에 쿨하게 드릴게요 💕`,
+      text: `매너가 너무 좋으시네요! 특별히 ${formatWon(discounted)}까지 맞춰드릴게요 😊`,
     });
     activeChat.messages.push({
       who: 'system',
-      text: `😍 호감도 MAX 보너스! 판매자가 먼저 가격을 ${formatWon(discounted)}로 낮춰줬습니다!`,
+      text: `😍 높은 호감도 보너스! 판매자가 가격을 ${formatWon(discounted)}로 낮춰줬습니다!`,
     });
-    triggerFxBanner(`😍 호감도 대성공!! 파격 할인!`, 'jackpot');
+    triggerFxBanner(`😍 호감 할인!! ${formatWon(discounted)}!`, 'jackpot');
   }
 }
 
@@ -1439,6 +1520,180 @@ function attemptNego(discountRatio, style, customText = null, explicitPrice = nu
   renderAll();
 }
 
+// 🔍 고가 매물(10만원+) 구매 전 실물만 먼저 보고 오기 (⚡1)
+function inspectHighValueListing() {
+  if (!activeChat || activeChat.mode !== 'buy') return;
+  if (!consumeEnergy(1)) return;
+  const l = activeChat.listing;
+  l.inspected = true;
+
+  const spots = MEETUP_SPOTS[state.neighborhoodId] || MEETUP_SPOTS.sillim;
+  const spot = pick(spots);
+  if (l.trait.scamType) {
+    activeChat.messages.push({
+      who: 'system',
+      text: `🔍 [${spot}]에서 실물을 직접 확인했습니다! 숨겨진 고장·사기 정황을 100% 적발했습니다! (안목 +1)`,
+    });
+    state.stats.eye += 1;
+    showToast('🔍 현장 확인으로 사기 매물 적발! (안목 +1)', 'good');
+  } else {
+    const exactVal = roundPrice(l.realValue * getTrendMultiplier(l.cat));
+    activeChat.messages.push({
+      who: 'system',
+      text: `🔍 [${spot}]에서 실물 확인 완료! 상태 이상 없음 · 실제 시세 약 ${formatWon(exactVal)}`,
+    });
+    showToast(`🔍 실물 확인 완료! 실제 가치 약 ${formatWon(exactVal)}`, 'good');
+  }
+  saveState();
+  renderChatModal();
+  renderAll();
+}
+
+// 🚶 현장 직거래 이동 & 실물 검수 씬 모달!
+function openMeetupScene(listing, price) {
+  const spots = MEETUP_SPOTS[state.neighborhoodId] || MEETUP_SPOTS.sillim;
+  const spot = pick(spots);
+  const veh = getCurrentVehicle();
+
+  document.getElementById('meetup-spot').textContent = `📍 ${spot}`;
+  document.getElementById('meetup-me-icon').textContent = veh.emoji;
+  document.getElementById('meetup-other-icon').textContent = listing.persona.avatar;
+  document.getElementById('meetup-item-pill').textContent = `${listing.emoji} ${listing.name} · ${formatWon(price)}`;
+
+  const modal = document.getElementById('meetup-modal');
+  const titleEl = document.getElementById('meetup-title');
+  const descEl = document.getElementById('meetup-desc');
+  const choicesEl = document.getElementById('meetup-choices');
+
+  // 짧은 이동/확인 연출
+  titleEl.textContent = `${veh.name}(으)로 약속 장소 이동 중...`;
+  descEl.textContent = `${listing.persona.name}님과 만나 물건 상태를 직접 확인하고 있습니다.`;
+  choicesEl.innerHTML = '';
+  modal.classList.remove('hidden');
+
+  setTimeout(() => {
+    const noshowRate = state.temp >= 42 ? listing.persona.noshowRate * 0.5 : listing.persona.noshowRate;
+    const roll = Math.random();
+
+    // 1) 노쇼 빌런!
+    if (roll < noshowRate) {
+      listing.blocked = true;
+      titleEl.textContent = '😤 30분째 연락 두절... 노쇼!';
+      descEl.textContent = `${spot}에서 30분 기다렸지만 판매자가 읽씹하고 나오지 않았습니다.`;
+      choicesEl.innerHTML = `<button class="btn btn-primary btn-full" id="btn-m-ok">비매너 신고하고 돌아가기 (매너 +0.2°C)</button>`;
+      document.getElementById('btn-m-ok').onclick = () => {
+        state.temp = Number(clamp(state.temp + 0.2, 15, 99).toFixed(1));
+        pushFeed(`😤 [${listing.name}] ${spot} 직거래 노쇼 피해! 신고 완료.`, 'bad');
+        modal.classList.add('hidden');
+        saveState();
+        renderAll();
+      };
+      return;
+    }
+
+    // 2) 현장 검수로 침수/하자 사기 적발!
+    if (listing.trait.scamType === 'defect') {
+      listing.blocked = true;
+      state.stats.eye += 1;
+      titleEl.textContent = '🛡️ 현장 검수로 숨은 고장 적발!';
+      descEl.textContent = `직접 켜보니 화면이 깨지고 침수 흔적이 보인다! 직거래 덕분에 사기를 완벽히 피했습니다! (안목 +1)`;
+      choicesEl.innerHTML = `<button class="btn btn-primary btn-full" id="btn-m-ok">안 사고 깔끔히 돌아가기 (안목 +1)</button>`;
+      document.getElementById('btn-m-ok').onclick = () => {
+        pushFeed(`🛡️ [${listing.name}] 현장 검수로 고장 사기를 피했습니다! (안목 +1)`, 'good', null, true);
+        modal.classList.add('hidden');
+        saveState();
+        renderAll();
+      };
+      return;
+    }
+
+    // 3) 20% 확률: 사진에 없던 미세 기스 발견! (현장 추가 네고 / 그냥 사기 / 취소)
+    if (roll < noshowRate + 0.2 && price >= 2000) {
+      const cutPrice = Math.max(100, roundPrice(price * 0.85));
+      titleEl.textContent = '🔍 사진에 없던 미세 기스 발견!';
+      descEl.textContent = `현장에서 꼼꼼히 보니 모서리에 작은 찍힘이 있습니다. 어떻게 할까요?`;
+      choicesEl.innerHTML = `
+        <button class="btn btn-primary btn-full" id="btn-m-cut">🗣️ 현장에서 ${formatWon(cutPrice)}으로 추가 네고 시도</button>
+        <button class="btn btn-outline btn-full" id="btn-m-buy">🤝 그냥 원래 가격(${formatWon(price)})에 구매</button>
+        <button class="btn btn-secondary btn-full" id="btn-m-cancel">↩️ 생각과 달라 거래 취소하고 돌아가기</button>
+      `;
+      document.getElementById('btn-m-cut').onclick = () => {
+        modal.classList.add('hidden');
+        if (Math.random() < clamp(0.55 + state.stats.nego * 0.05, 0.4, 0.9)) {
+          finalizeDirectBuy(listing, cutPrice, 1.0, '현장 추가 네고 성공!');
+        } else {
+          showToast('판매자가 거절해서 원래 가격에 거래했습니다.');
+          finalizeDirectBuy(listing, price, 1.0, '현장 직거래 완료');
+        }
+      };
+      document.getElementById('btn-m-buy').onclick = () => {
+        modal.classList.add('hidden');
+        finalizeDirectBuy(listing, price, 1.0, '현장 직거래 완료');
+      };
+      document.getElementById('btn-m-cancel').onclick = () => {
+        modal.classList.add('hidden');
+        pushFeed(`↩️ [${listing.name}] 현장 실물 확인 후 미세 기스로 거래를 취소했습니다.`, 'normal');
+        saveState();
+        renderAll();
+      };
+      return;
+    }
+
+    // 4) 18% 확률: 예상보다 훨씬 S급 풀박스!! (가치 +18%)
+    if (roll < noshowRate + 0.38) {
+      titleEl.textContent = '✨ 실물이 사진보다 훨씬 S급 풀박스!';
+      descEl.textContent = `직접 받아보니 영수증에 사은품까지 챙겨주셨다! 실제 가치가 +18% 상승했습니다!`;
+      choicesEl.innerHTML = `<button class="btn btn-primary btn-full" id="btn-m-ok">🙌 감사히 구매 확정 (${formatWon(price)})</button>`;
+      document.getElementById('btn-m-ok').onclick = () => {
+        modal.classList.add('hidden');
+        finalizeDirectBuy(listing, price, 1.18, '✨ 현장 S급 풀박스 보너스!');
+      };
+      return;
+    }
+
+    // 5) 14% 확률: 판매자 대신 어머님이 나오심 (간식 덤 + 매너 +0.3°C!)
+    if (roll < noshowRate + 0.52) {
+      titleEl.textContent = '👵 판매자 대신 어머님이 나오셨다!';
+      descEl.textContent = `"아들 대신 나왔어요~ 멀리서 왔으니 귤도 좀 챙겨가세요^^" 따뜻한 정을 느꼈습니다!`;
+      choicesEl.innerHTML = `<button class="btn btn-primary btn-full" id="btn-m-ok">🍊 감사히 거래 완료 (매너 +0.3°C)</button>`;
+      document.getElementById('btn-m-ok').onclick = () => {
+        state.temp = Number(clamp(state.temp + 0.2, 15, 99).toFixed(1));
+        modal.classList.add('hidden');
+        finalizeDirectBuy(listing, price, 1.05, '👵 어머님 대리 쿨거래');
+      };
+      return;
+    }
+
+    // 6) 기본 깔끔한 쿨거래!
+    titleEl.textContent = '🤝 깔끔한 현장 쿨거래 완료!';
+    descEl.textContent = `${spot}에서 ${listing.persona.name}님과 기분 좋게 실물 확인 후 거래를 마쳤습니다.`;
+    choicesEl.innerHTML = `<button class="btn btn-primary btn-full" id="btn-m-ok">✅ ${formatWon(price)} 결제하고 챙기기</button>`;
+    document.getElementById('btn-m-ok').onclick = () => {
+      modal.classList.add('hidden');
+      finalizeDirectBuy(listing, price, 1.0, '🤝 현장 직거래 완료');
+    };
+  }, 550);
+}
+
+function finalizeDirectBuy(listing, finalPrice, valueMult, noteText) {
+  if (state.cash < finalPrice || state.inventory.length >= MAX_INVENTORY) return;
+  state.cash -= finalPrice;
+  const newItem = convertListingToInventory(listing, finalPrice);
+  newItem.realValue = Math.round(newItem.realValue * valueMult);
+  state.inventory.push(newItem);
+  listing.sold = true;
+  state.tradesCount += 1;
+  state.temp = Number(clamp(state.temp + 0.1, 15, 99).toFixed(1));
+  if (!state.discoveredIds.includes(newItem.id)) state.discoveredIds.push(newItem.id);
+
+  pushFeed(`🤝 [${newItem.emoji} ${newItem.name}] ${noteText} (${formatWon(finalPrice)})`, valueMult > 1 ? 'good' : 'normal', -finalPrice);
+  showToast(`🤝 ${newItem.emoji} ${newItem.name} 직거래 완료!`, 'good');
+  checkMilestonesAndContacts();
+  saveState();
+  renderAll();
+  maybeTriggerMidTurnEvent(!isVehicleOrRealEstate(listing) ? 'buy_physical' : 'buy_digital');
+}
+
 function executeCashBuy() {
   const { listing, currentPrice, tradeMethod } = activeChat;
   const isFreeShare = currentPrice === 0;
@@ -1447,20 +1702,7 @@ function executeCashBuy() {
   if (state.cash < totalCost || state.inventory.length >= MAX_INVENTORY) return;
   if ((tradeMethod === 'direct' || isFreeShare) && !consumeEnergy(1)) return;
 
-  // 1) 직거래 시 노쇼 확률 체크
-  if (tradeMethod === 'direct' && Math.random() < listing.persona.noshowRate) {
-    listing.blocked = true;
-    activeChat.closed = true;
-    activeChat.messages.push({ who: 'system', text: `😤 약속 장소에 나갔지만 판매자가 노쇼하고 잠수탔습니다... (체력 -1)` });
-    pushFeed(`😤 [${listing.name}] 직거래 약속 노쇼 피해! 헛걸음만 했습니다.`, 'bad');
-    showToast('😤 판매자가 노쇼했습니다!', 'bad');
-    saveState();
-    renderChatModal();
-    renderAll();
-    return;
-  }
-
-  // 2) 벽돌/선입금 사기 매물 처리
+  // 벽돌/선입금 사기 매물 처리 (직거래/안전결제 시 회피!)
   if (listing.trait.scamType === 'brick') {
     if (tradeMethod === 'direct' || tradeMethod === 'safe') {
       listing.blocked = true;
@@ -1477,7 +1719,6 @@ function executeCashBuy() {
       renderAll();
       return;
     } else {
-      // 선입금 택배로 사기 당함!
       state.cash -= totalCost;
       listing.sold = true;
       state.scamCount += 1;
@@ -1491,18 +1732,28 @@ function executeCashBuy() {
     }
   }
 
-  // 정상 구매 (또는 하자 숨김 매물)
+  // 🚶 실물 직거래(무료나눔 제외)는 현장 직거래 검수 씬으로 이동!
+  if (tradeMethod === 'direct' && !isFreeShare) {
+    activeChat.closed = true;
+    activeChat.messages.push({ who: 'me', text: `네 그럼 약속 장소에서 뵙겠습니다!` });
+    saveState();
+    closeChatModal();
+    openMeetupScene(listing, totalCost);
+    return;
+  }
+
+  // 온라인 전송 / 택배 / 안전결제 / 무료나눔 즉시 완료
   state.cash -= totalCost;
   const newItem = convertListingToInventory(listing, totalCost);
   state.inventory.push(newItem);
   listing.sold = true;
   state.tradesCount += 1;
-  state.temp = Number(clamp(state.temp + 0.4, 15, 99).toFixed(1));
+  state.temp = Number(clamp(state.temp + 0.1, 15, 99).toFixed(1));
   if (!state.discoveredIds.includes(newItem.id)) state.discoveredIds.push(newItem.id);
 
   if (listing.trait.scamType === 'defect') {
     state.scamCount += 1;
-    pushFeed(`😱 [${listing.name}] 집에 와서 켜보니 침수·고장 품목이었다!`, 'bad', -totalCost);
+    pushFeed(`😱 [${listing.name}] 택배 받아서 켜보니 침수·고장 품목이었다!`, 'bad', -totalCost);
     saveState();
     closeChatModal();
     openScamResponseModal(listing.name, totalCost, 'defect');
@@ -1514,14 +1765,12 @@ function executeCashBuy() {
       ? '무료나눔'
       : tradeMethod === 'online'
       ? '온라인 전송'
-      : tradeMethod === 'direct'
-      ? '직거래'
       : tradeMethod === 'parcel'
       ? '택배'
       : '안전결제';
   pushFeed(`🛒 [${newItem.emoji} ${newItem.name}] ${methodTag}로 ${currentPrice === 0 ? '0원 득템!' : `${formatWon(totalCost)}에 구매`}`, 'normal', -totalCost);
   activeChat.messages.push({ who: 'me', text: `거래 감사합니다! 좋은 하루 되세요 😊` });
-  activeChat.messages.push({ who: 'system', text: `✅ 거래 완료! 내 창고에서 확인하세요. (매너온도 +0.4°C)` });
+  activeChat.messages.push({ who: 'system', text: `✅ 거래 완료! 내 창고에서 확인하세요. (매너온도 +0.1°C)` });
   activeChat.closed = true;
   activeChat.completedContext = !isDigitalGift(listing) && !isVehicleOrRealEstate(listing) ? 'buy_physical' : 'buy_digital';
   showToast(`🛒 ${newItem.emoji} ${newItem.name} 획득 완료!`, 'good');
@@ -1630,7 +1879,7 @@ function attemptBarterBuy() {
     listing.sold = true;
     state.tradesCount += 1;
     state.bartersCount += 1;
-    state.temp = Number(clamp(state.temp + 0.6, 15, 99).toFixed(1));
+    state.temp = Number(clamp(state.temp + 0.2, 15, 99).toFixed(1));
     if (!state.discoveredIds.includes(newItem.id)) state.discoveredIds.push(newItem.id);
 
     const gain = getItemCurrentValue(newItem) - offeredPower;
@@ -1638,7 +1887,7 @@ function attemptBarterBuy() {
 
     pushFeed(`🔄 물물교환 성공! [${myItem.name}] ➔ [${newItem.emoji} ${newItem.name}]`, 'good', gain);
     activeChat.messages.push({ who: 'other', text: `물물교환 챌린지 재밌네요! 응원하는 마음으로 바꿔드릴게요 😄` });
-    activeChat.messages.push({ who: 'system', text: `🎉 [${newItem.emoji} ${newItem.name}] 획득! (⚡-1, 매너온도 +0.6°C)` });
+    activeChat.messages.push({ who: 'system', text: `🎉 [${newItem.emoji} ${newItem.name}] 획득! (⚡-1, 매너온도 +0.2°C)` });
     activeChat.closed = true;
     showToast(`🔄 물물교환 대성공! ${newItem.emoji} ${newItem.name}`, 'good');
     checkMilestonesAndContacts();
@@ -1888,7 +2137,8 @@ function doAlbaJob(jobId) {
 
   state.cash += earned;
   state.albaCount = (state.albaCount || 0) + 1;
-  state.temp = Number(clamp(state.temp + job.bonusTemp, 15, 99).toFixed(1));
+  const tempGain = Math.max(0.1, Number((job.bonusTemp * 0.4).toFixed(1)));
+  state.temp = Number(clamp(state.temp + tempGain, 15, 99).toFixed(1));
   if (Math.random() < 0.45) {
     state.stats[job.bonusStat] += 1;
   }
@@ -1897,7 +2147,7 @@ function doAlbaJob(jobId) {
     pushFeed(`💼 [${job.title}] 완료 + 보너스! ${job.jackpotText} (총 +${formatWon(earned)})`, 'good', earned);
     triggerFxBanner(`💼 알바 대박 팁!! +${formatWon(earned)}!`, 'jackpot');
   } else {
-    pushFeed(`💼 [${job.title}] 완료! 일당 ${formatWon(earned)} 정산 (매너 +${job.bonusTemp}°C)`, 'good', earned);
+    pushFeed(`💼 [${job.title}] 완료! 일당 ${formatWon(earned)} 정산 (매너 +${tempGain}°C)`, 'good', earned);
     showToast(`💼 일당 ${formatWon(earned)} 정산 완료!`, 'good');
   }
 
@@ -2053,8 +2303,8 @@ function createBuyerOffer(item, myAskPrice = null, opts = {}) {
     }
   }
 
-  // 자연광 감성컷 + 글빨 스탯 → 배짱가 큰손 쿨거래 확률 ↑↑
-  const vvipBonus = hasContact('vvip_broker') ? 1.12 : 1.0;
+  // 자연광 감성컷 + 글빨 스탯 + 매너온도 70°C+ 동네 전설 보너스!
+  const vvipBonus = (hasContact('vvip_broker') ? 1.12 : 1.0) * (state.temp >= 70 ? 1.08 : 1.0);
   const aestheticBoost = style === 'aesthetic' ? 0.14 : 0;
   const whaleChance = clamp(0.26 + aestheticBoost + copyLv * 0.04 + state.stats.luck * 0.025, 0.25, 0.72);
   const whaleHit = !allowNego || (askRatio >= 1.15 && Math.random() < whaleChance);
@@ -2183,7 +2433,7 @@ function acceptSellOffer() {
   const item = activeChat.invItem;
   state.inventory = state.inventory.filter((i) => i.uid !== item.uid);
   state.tradesCount += 1;
-  state.temp = Number(clamp(state.temp + 0.5, 15, 99).toFixed(1));
+  state.temp = Number(clamp(state.temp + 0.2, 15, 99).toFixed(1));
 
   if (activeChat.offerType === 'barter' && activeChat.swapTemplate) {
     const tpl = activeChat.swapTemplate;
@@ -2620,6 +2870,27 @@ function trainStat(statKey) {
   renderAll();
 }
 
+function buyVehicle(vid) {
+  const v = VEHICLES_DB.find((x) => x.id === vid);
+  if (!v) return;
+  const cur = getCurrentVehicle();
+  if (v.maxEnergy <= cur.maxEnergy) return;
+  if (state.cash < v.price) {
+    showToast(`현금 ${formatWon(v.price)}이 필요합니다!`, 'bad');
+    return;
+  }
+  state.cash -= v.price;
+  state.vehicleId = v.id;
+  const jobBonus = state.job === '전업 동근러' ? 1 : 0;
+  state.maxEnergy = v.maxEnergy + jobBonus;
+  state.energy = Math.min(state.maxEnergy, state.energy + 1);
+  pushFeed(`🚲 [${v.emoji} ${v.name}] 구매! 하루 최대 체력이 ⚡${state.maxEnergy}칸으로 늘어났습니다!`, 'good', -v.price, true);
+  addChronicle(`🚲 ${v.name} 장만!`, `하루 최대 행동력이 ⚡${state.maxEnergy}칸으로 확장되었다.`, 'good');
+  triggerFxBanner(`🚲 ${v.name} 구매! 체력 ⚡${state.maxEnergy}!`, 'jackpot');
+  saveState();
+  renderAll();
+}
+
 function moveNeighborhood(hoodId) {
   const hood = NEIGHBORHOODS.find((h) => h.id === hoodId);
   if (!hood || getNetWorth() < hood.unlockNetWorth) return;
@@ -2632,18 +2903,25 @@ function moveNeighborhood(hoodId) {
   renderAll();
 }
 
-// 챌린지 종료 리포트
+// 챌린지 종료 리포트 (완주 시 명예의 전당 자동 스냅샷 저장 + 캐릭터 슬롯 유지!)
 function openEndChallengeModal(isPeriodEnd = false) {
   const nw = getNetWorth();
   const rankObj = FINAL_RANKS.find((r) => nw >= r.min) || FINAL_RANKS[FINAL_RANKS.length - 1];
   const mult = (nw / state.startBase).toFixed(1);
   const { year, season, seasonDay } = getSeasonInfo(state.day);
 
+  // 기간 완주 시 자동으로 명예의 전당에 공식 스냅샷 저장 (슬롯은 지우지 않음!)
+  if (isPeriodEnd) {
+    saveHof(nw, rankObj.rank, state.maxTurns || state.day);
+  }
+
   document.getElementById('summary-rank-badge').textContent = rankObj.rank;
   document.getElementById('summary-title').textContent = isPeriodEnd
-    ? `🎉 ${state.maxTurns}턴 동근마켓 일지 완주! — ${rankObj.title}`
-    : `동근마켓: 100원에서 어디까지? 결산 — ${rankObj.title}`;
-  document.getElementById('summary-desc').textContent = rankObj.desc;
+    ? `🎉 ${state.maxTurns}턴 완주! — ${rankObj.title}`
+    : `동근마켓 결산 — ${rankObj.title}`;
+  document.getElementById('summary-desc').textContent = isPeriodEnd
+    ? `${rankObj.desc} (공식 기록이 명예의 전당에 저장되었으며, 이 캐릭터로 계속 플레이할 수 있습니다!)`
+    : rankObj.desc;
   document.getElementById('sum-networth').textContent = formatWon(nw);
   document.getElementById('sum-mult').textContent = `×${Number(mult).toLocaleString()}`;
   document.getElementById('sum-days').textContent = `${Math.min(state.day, state.maxTurns || state.day)}턴 (${year}년차 ${season.name} ${seasonDay}일)`;
@@ -2721,6 +2999,35 @@ function renderAll() {
   document.getElementById('kpi-trades').textContent = `${state.tradesCount}회`;
   document.getElementById('kpi-barters').textContent = `${state.bartersCount}회`;
   document.getElementById('kpi-collection').textContent = `${state.discoveredIds.length} / ${ITEMS_DB.length}`;
+
+  // 매너온도 티어 & 이동수단 렌더링
+  const mTier = getMannerTier(state.temp);
+  const nextTier = getNextMannerTier(state.temp);
+  document.getElementById('manner-tier-name').textContent = `${mTier.face} ${mTier.name} (${state.temp.toFixed(1)}°C)`;
+  document.getElementById('manner-next-hint').textContent = nextTier ? `다음 등급: ${nextTier.min}°C (${nextTier.name})` : '최고 등급 달성!';
+  document.getElementById('manner-tier-perk').textContent = mTier.perk;
+
+  const curVeh = getCurrentVehicle();
+  document.getElementById('vehicle-list').innerHTML = VEHICLES_DB.map((v) => {
+    const owned = curVeh.maxEnergy >= v.maxEnergy;
+    const isCurrent = curVeh.id === v.id;
+    const canBuy = !owned && state.cash >= v.price;
+    return `
+      <div class="hood-card ${isCurrent ? 'active' : ''}">
+        <div class="hood-info">
+          <strong>${v.emoji} ${v.name} ${isCurrent ? '(사용 중)' : ''}</strong>
+          <p>${v.desc}</p>
+        </div>
+        <div>
+          ${
+            owned
+              ? `<span class="trait-chip good">${isCurrent ? '장착 중' : '보유'}</span>`
+              : `<button class="btn btn-sm ${canBuy ? 'btn-primary' : 'btn-secondary'}" ${!canBuy ? 'disabled' : ''} onclick="buyVehicle('${v.id}')">${formatWon(v.price)}</button>`
+          }
+        </div>
+      </div>
+    `;
+  }).join('');
 
   // 스탯 & 경찰서
   const copyLv = state.stats.copy || 1;
@@ -3279,6 +3586,11 @@ function startGame(useSaved = false) {
 }
 
 function init() {
+  // 📱 PWA 서비스 워커 등록 (홈 화면 앱 설치 지원)
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
   const hof = loadHof();
   if (hof) {
     document.getElementById('hof-banner').classList.remove('hidden');

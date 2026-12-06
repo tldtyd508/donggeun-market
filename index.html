@@ -8,9 +8,16 @@
   <meta property="og:title" content="🧡 동근마켓 — 100원에서 어디까지?" />
   <meta property="og:description" content="동네 근처 마켓 시뮬레이터! 100원 빨간 클립으로 시작해 네고 심리전, 사기 방어, 알바, 동네생활로 자산을 불려보세요." />
   <meta property="og:type" content="website" />
+  <meta name="theme-color" content="#11161f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="동근마켓" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=16" />
 </head>
 <body>
   <!-- 시작 화면 (로비 / 멀티 슬롯) -->
@@ -203,6 +210,19 @@
             <div class="kpi-box"><span>물물교환</span><strong id="kpi-barters">0회</strong></div>
             <div class="kpi-box"><span>수집 도감</span><strong id="kpi-collection">1 / 95</strong></div>
           </div>
+
+          <div id="manner-tier-box" class="manner-tier-box">
+            <div class="manner-tier-top">
+              <strong id="manner-tier-name">😊 일반 이웃 (36.5°C)</strong>
+              <span id="manner-next-hint">다음 등급: 42.0°C</span>
+            </div>
+            <div id="manner-tier-perk" class="manner-tier-perk">기본 거래 상태</div>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">🚲 이동수단 업그레이드 <span class="title-sub">최대 체력 확장</span></div>
+          <div id="vehicle-list" class="simple-list"></div>
         </div>
 
         <div class="section-card">
@@ -309,6 +329,24 @@
     </div>
   </div>
 
+  <!-- 🚶 현장 직거래 · 실물 검수 씬 모달 -->
+  <div id="meetup-modal" class="modal-backdrop hidden">
+    <div class="modal-sheet meetup-sheet">
+      <div class="meetup-scene-stage">
+        <div id="meetup-spot" class="meetup-spot">📍 신림역 3번 출구 앞</div>
+        <div class="meetup-visual">
+          <span id="meetup-me-icon" class="meetup-actor">🚶</span>
+          <span class="meetup-arrow">━━▶</span>
+          <span id="meetup-other-icon" class="meetup-actor">😎</span>
+        </div>
+        <div id="meetup-item-pill" class="meetup-item-pill">📦 물건 실물 확인 중...</div>
+      </div>
+      <h2 id="meetup-title" class="event-title">현장 직거래</h2>
+      <p id="meetup-desc" class="event-desc">물건 상태를 확인하고 있습니다...</p>
+      <div id="meetup-choices" class="event-choices"></div>
+    </div>
+  </div>
+
   <!-- 돌발 이벤트 / 사기 대응 모달 -->
   <div id="event-modal" class="modal-backdrop hidden">
     <div class="modal-sheet event-sheet">
@@ -349,7 +387,7 @@
   <div id="toast-container" class="toast-container"></div>
   <div id="fx-banner" class="fx-banner hidden"></div>
 
-  <script src="data.js?v=15"></script>
-  <script src="game.js?v=15"></script>
+  <script src="data.js?v=16"></script>
+  <script src="game.js?v=16"></script>
 </body>
 </html>
