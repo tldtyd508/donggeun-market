@@ -10,8 +10,14 @@ let state = null;
 let activeSlot = 1;
 let selectedStartMode = 'clip';
 let selectedMaxTurns = 30;
+let selectedDifficulty = 'normal';
 let activeChat = null;
 let activeView = 'home'; // 'home' | 'life' | 'chat' | 'inventory' | 'my'
+
+function getDifficulty() {
+  const id = (state && state.difficulty) || selectedDifficulty || 'normal';
+  return DIFFICULTIES[id] || DIFFICULTIES.normal;
+}
 
 // 유틸리티
 const rand = (min, max) => Math.random() * (max - min) + min;
@@ -236,6 +242,7 @@ function saveHof(netWorth, rank, days) {
 }
 
 function createNewState(mode) {
+  const diff = DIFFICULTIES[selectedDifficulty] || DIFFICULTIES.normal;
   const clip = ITEMS_DB.find((i) => i.id === 'clip');
   const startInv =
     mode === 'clip'
@@ -260,16 +267,17 @@ function createNewState(mode) {
   return {
     day: 1,
     maxTurns: selectedMaxTurns,
+    difficulty: diff.id,
     extended: false,
     job: '직장인',
     startBase: mode === 'clip' ? 100 : 1000,
     cash: mode === 'clip' ? 0 : 1000,
     vehicleId: 'walk',
-    energy: 2,
-    maxEnergy: 2,
+    energy: diff.startEnergy,
+    maxEnergy: diff.startEnergy,
     temp: 36.5,
     phaseId: 1,
-    stats: { eye: 1, nego: 1, copy: 1, luck: 1 },
+    stats: { eye: diff.startEye, nego: 1, copy: 1, luck: 1 },
     unreadNotifs: 0,
     neighborhoodId: 'sillim',
     trend: MARKET_TRENDS[0],
@@ -277,8 +285,10 @@ function createNewState(mode) {
     listings: [],
     discoveredIds: mode === 'clip' ? ['clip'] : [],
     unlockedContacts: [],
-    policeCases: [], // { id, itemName, lostAmount, resolveDay }
+    policeCases: [],
     tradesCount: 0,
+    sellCount: 0,
+    trainCount: 0,
     bartersCount: 0,
     craftsCount: 0,
     albaCount: 0,
@@ -293,6 +303,7 @@ function createNewState(mode) {
     claimedQuests: [],
     doneToday: [],
     chatHistory: [],
+    tutStep: 1, // 1 → 2 → 3 → 4 → 5(완료)
     tutorialDismissed: false,
     midEventTurn: 0,
     netWorthHistory: [mode === 'clip' ? 100 : 1000],
@@ -417,15 +428,18 @@ function generateListings() {
     const canBrickScam = !isDigital && !isVeh && baseItem.baseValue >= 10000;
     const canDefectScam = !isDigital && baseItem.baseValue >= 10000 && ['tech', 'hobby', 'vehicle'].includes(baseItem.cat);
 
+    const diff = getDifficulty();
     const roll = Math.random();
+    const brickEnd = 0.48 + 0.09 * diff.scamMult;
+    const defectEnd = brickEnd + 0.08 * diff.scamMult;
     let trait;
     if (roll < 0.14 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'urgent_gem');
     else if (roll < 0.26 + luckBonus) trait = LISTING_TRAITS.find((t) => t.id === 'mint');
     else if (roll < 0.38 && canDirty) trait = LISTING_TRAITS.find((t) => t.id === 'dirty');
     else if (roll < 0.48 && canAppraise) trait = LISTING_TRAITS.find((t) => t.id === 'mystery_vintage');
-    else if (roll < 0.57 && i >= 2 && canBrickScam) trait = LISTING_TRAITS.find((t) => t.id === 'scam_brick');
-    else if (roll < 0.65 && i >= 2 && canDefectScam) trait = LISTING_TRAITS.find((t) => t.id === 'scam_defect');
-    else if (roll < 0.75) trait = LISTING_TRAITS.find((t) => t.id === 'overpriced');
+    else if (roll < brickEnd && i >= 2 && canBrickScam) trait = LISTING_TRAITS.find((t) => t.id === 'scam_brick');
+    else if (roll < defectEnd && i >= 2 && canDefectScam) trait = LISTING_TRAITS.find((t) => t.id === 'scam_defect');
+    else if (roll < 0.78) trait = LISTING_TRAITS.find((t) => t.id === 'overpriced');
     else trait = LISTING_TRAITS.find((t) => t.id === 'normal');
 
     const persona = pick(PERSONAS);
@@ -768,8 +782,9 @@ function openBuyChat(listingUid) {
   if (!listing || listing.sold || listing.blocked) return;
 
   const defaultMethod = isDigitalGift(listing) ? 'online' : 'direct';
+  const diff = getDifficulty();
   const tempBonus = state.temp >= 70 ? 18 : state.temp >= 50 ? 12 : state.temp >= 42 ? 8 : state.temp < 36.5 ? -10 : 0;
-  const startAffinity = clamp(42 + tempBonus + randInt(-6, 6), 20, 72);
+  const startAffinity = clamp(42 + tempBonus + diff.affinityBonus + randInt(-5, 5), 18, 76);
   activeChat = {
     mode: 'buy',
     listing,
@@ -1245,8 +1260,9 @@ function pickVnChoice(choiceId) {
 
   activeChat.messages.push({ who: 'me', text: ch.myText });
 
-  // 랜덤 변수: 매너온도 50°C 미만이면 10% 확률로 타인이 먼저 예약 선점! (Turn 1 튜토리얼 매물 제외)
-  if (state.day > 1 && state.temp < 50 && Math.random() < 0.1) {
+  // 랜덤 변수: 매너온도 50°C 미만이면 난이도별 확률로 타인이 먼저 예약 선점! (튜토리얼 매물 제외)
+  const snipeRate = getDifficulty().snipeChance;
+  if (state.day > 1 && state.temp < 50 && Math.random() < snipeRate) {
     listing.blocked = true;
     activeChat.closed = true;
     activeChat.messages.push({
@@ -2433,7 +2449,8 @@ function acceptSellOffer() {
   const item = activeChat.invItem;
   state.inventory = state.inventory.filter((i) => i.uid !== item.uid);
   state.tradesCount += 1;
-  state.temp = Number(clamp(state.temp + 0.2, 15, 99).toFixed(1));
+  state.sellCount = (state.sellCount || 0) + 1;
+  state.temp = Number(clamp(state.temp + 0.2 * getDifficulty().tempGainMult, 15, 99).toFixed(1));
 
   if (activeChat.offerType === 'barter' && activeChat.swapTemplate) {
     const tpl = activeChat.swapTemplate;
@@ -2863,11 +2880,17 @@ function recoverMannerTemp() {
 function trainStat(statKey) {
   if (!consumeEnergy(1)) return;
   state.stats[statKey] = (state.stats[statKey] || 1) + 1;
+  state.trainCount = (state.trainCount || 0) + 1;
   const names = { eye: '👁️ 안목', nego: '🗣️ 협상력', copy: '📸 촬영·글빨', luck: '🍀 운' };
   pushFeed(`📚 훈련 완료! ${names[statKey]} Lv.${state.stats[statKey]} 달성`, 'event');
   showToast(`${names[statKey]} Lv.${state.stats[statKey]}!`, 'good');
+  checkMilestonesAndContacts();
   saveState();
   renderAll();
+}
+
+function getVehicleCost(v) {
+  return v.price === 0 ? 0 : roundPrice(v.price * getDifficulty().vehicleCostMult);
 }
 
 function buyVehicle(vid) {
@@ -2875,16 +2898,18 @@ function buyVehicle(vid) {
   if (!v) return;
   const cur = getCurrentVehicle();
   if (v.maxEnergy <= cur.maxEnergy) return;
-  if (state.cash < v.price) {
-    showToast(`현금 ${formatWon(v.price)}이 필요합니다!`, 'bad');
+  const cost = getVehicleCost(v);
+  if (state.cash < cost) {
+    showToast(`현금 ${formatWon(cost)}이 필요합니다!`, 'bad');
     return;
   }
-  state.cash -= v.price;
+  state.cash -= cost;
   state.vehicleId = v.id;
   const jobBonus = state.job === '전업 동근러' ? 1 : 0;
-  state.maxEnergy = v.maxEnergy + jobBonus;
+  const easyBonus = getDifficulty().id === 'easy' ? 1 : 0;
+  state.maxEnergy = v.maxEnergy + jobBonus + easyBonus;
   state.energy = Math.min(state.maxEnergy, state.energy + 1);
-  pushFeed(`🚲 [${v.emoji} ${v.name}] 구매! 하루 최대 체력이 ⚡${state.maxEnergy}칸으로 늘어났습니다!`, 'good', -v.price, true);
+  pushFeed(`🚲 [${v.emoji} ${v.name}] 구매! 하루 최대 체력이 ⚡${state.maxEnergy}칸으로 늘어났습니다!`, 'good', -cost, true);
   addChronicle(`🚲 ${v.name} 장만!`, `하루 최대 행동력이 ⚡${state.maxEnergy}칸으로 확장되었다.`, 'good');
   triggerFxBanner(`🚲 ${v.name} 구매! 체력 ⚡${state.maxEnergy}!`, 'jackpot');
   saveState();
@@ -2993,6 +3018,7 @@ function renderAll() {
   // 나의 동근 프로필 & KPI
   document.getElementById('hud-phase').textContent = phase.name;
   document.getElementById('hud-job').textContent = state.job === '전업 동근러' ? '🧡 전업 동근러' : '🏢 직장인';
+  document.getElementById('hud-diff').textContent = getDifficulty().label;
   document.getElementById('my-date-label').textContent = `${year}년차 ${season.icon}${season.name} · ${hood.name}`;
   document.getElementById('my-peak-label').textContent = `최고 ${formatWon(peak)}`;
   document.getElementById('kpi-best-profit').textContent = `+${formatWon(state.bestProfit || 0)}`;
@@ -3011,7 +3037,8 @@ function renderAll() {
   document.getElementById('vehicle-list').innerHTML = VEHICLES_DB.map((v) => {
     const owned = curVeh.maxEnergy >= v.maxEnergy;
     const isCurrent = curVeh.id === v.id;
-    const canBuy = !owned && state.cash >= v.price;
+    const cost = getVehicleCost(v);
+    const canBuy = !owned && state.cash >= cost;
     return `
       <div class="hood-card ${isCurrent ? 'active' : ''}">
         <div class="hood-info">
@@ -3022,7 +3049,7 @@ function renderAll() {
           ${
             owned
               ? `<span class="trait-chip good">${isCurrent ? '장착 중' : '보유'}</span>`
-              : `<button class="btn btn-sm ${canBuy ? 'btn-primary' : 'btn-secondary'}" ${!canBuy ? 'disabled' : ''} onclick="buyVehicle('${v.id}')">${formatWon(v.price)}</button>`
+              : `<button class="btn btn-sm ${canBuy ? 'btn-primary' : 'btn-secondary'}" ${!canBuy ? 'disabled' : ''} onclick="buyVehicle('${v.id}')">${formatWon(cost)}</button>`
           }
         </div>
       </div>
@@ -3055,7 +3082,6 @@ function renderAll() {
     .some((q) => q.progress(state, nw) >= q.goal);
   document.getElementById('badge-quest-dot').classList.toggle('hidden', !hasReadyQuest);
 
-  renderTutorialBanner();
   renderSparkline();
   renderQuests();
   renderChatRoomList();
@@ -3063,50 +3089,85 @@ function renderAll() {
   renderInventoryAndCrafts();
   renderAlbaAndCommunity();
   renderContactsAndHoods();
+  renderTutorialBanner();
 }
 
-// 🎓 초반 1~4턴 튜토리얼 가이드 배너
+// 🎓 행동 유도형 4단계 온보딩 튜토리얼 (완료마다 초기 자본 지원 + 버튼 펄스 하이라이트!)
+function checkTutorialProgress() {
+  if (!state || state.tutorialDismissed || (state.tutStep || 5) >= 5) return;
+
+  if (state.tutStep === 1 && state.tradesCount >= 1) {
+    state.tutStep = 2;
+    state.cash += 5000;
+    pushFeed('🎓 [튜토리얼 STEP 1 완료] 첫 거래 축하금 +5,000원 지급! 이제 창고에서 물건을 팔아보세요.', 'good', 5000);
+    triggerFxBanner('🎓 STEP 1 완료! +5,000원!', 'jackpot');
+    saveState();
+  } else if (state.tutStep === 2 && (state.sellCount || 0) >= 1) {
+    state.tutStep = 3;
+    state.cash += 10000;
+    state.stats.copy = (state.stats.copy || 1) + 1;
+    pushFeed('🎓 [튜토리얼 STEP 2 완료] 첫 판매 축하금 +10,000원 & 촬영·글빨 +1! 이제 동네 알바를 뛰어보세요.', 'good', 10000);
+    triggerFxBanner('🎓 STEP 2 완료! +10,000원!', 'jackpot');
+    saveState();
+  } else if (state.tutStep === 3 && (state.albaCount || 0) >= 1) {
+    state.tutStep = 4;
+    state.cash += 10000;
+    state.stats.eye += 1;
+    pushFeed('🎓 [튜토리얼 STEP 3 완료] 첫 알바 축하금 +10,000원 & 안목 +1! 마지막으로 능력치 훈련을 해보세요.', 'good', 10000);
+    triggerFxBanner('🎓 STEP 3 완료! +10,000원!', 'jackpot');
+    saveState();
+  } else if (state.tutStep === 4 && (state.trainCount || 0) >= 1) {
+    state.tutStep = 5;
+    state.cash += 20000;
+    pushFeed('🎓 [튜토리얼 졸업!!] 초기 종잣돈 +20,000원 지급! 이제 중고 자전거를 사거나 자유롭게 자산을 불려보세요!', 'good', 20000, true);
+    addChronicle('🎓 동근마켓 온보딩 졸업!', '초기 종잣돈을 마련하고 본격적인 거래의 세계로 뛰어들었다.', 'good');
+    triggerFxBanner('🎓 튜토리얼 졸업!! +20,000원!', 'jackpot');
+    saveState();
+  }
+}
+
 function renderTutorialBanner() {
+  checkTutorialProgress();
   const banner = document.getElementById('tutorial-banner');
   if (!banner || !state) return;
-  if (state.tutorialDismissed || state.day > 4) {
+
+  // 기존 하이라이트 초기화
+  document.querySelectorAll('.tut-highlight').forEach((el) => el.classList.remove('tut-highlight'));
+
+  const step = state.tutStep || 5;
+  if (state.tutorialDismissed || step >= 5) {
     banner.classList.add('hidden');
     return;
   }
 
   const steps = {
     1: {
-      step: '🎓 STEP 1 / 4 · 첫 채팅 & 물물교환',
-      desc: '홈의 [🎓 첫 거래 추천] 매물에 채팅을 걸어 추천 문구로 호감도를 올리고, 하단 [🔄 교환]으로 빨간 클립을 업그레이드해 보세요!',
+      step: '🎓 STEP 1 / 4 · 첫 채팅 & 물물교환 (보상 +5,000원)',
+      desc: '홈의 [🎓 첫 거래 추천] 매물을 눌러 인사한 뒤, 하단 [🔄 교환]으로 빨간 클립을 첫 업그레이드해 보세요!',
       targetView: 'home',
       btnLabel: '홈 보기',
     },
     2: {
-      step: '🎓 STEP 2 / 4 · 판매글 작성 & 첫 수익',
-      desc: '얻은 물건을 [📦 내 창고]에서 팔아보세요! 사진·글 스타일과 희망가, 가격 제안 옵션을 직접 설정할 수 있습니다.',
+      step: '🎓 STEP 2 / 4 · 내 창고에서 첫 판매 (보상 +10,000원)',
+      desc: '[📦 내 창고]에서 물건을 팔아보세요! 사진 스타일·희망가·가격제안 옵션을 직접 설정할 수 있습니다.',
       targetView: 'inventory',
       btnLabel: '창고 가기',
     },
     3: {
-      step: '🎓 STEP 3 / 4 · 동네 알바 & 의뢰 보상',
-      desc: '[🏘️ 동네생활]에서 알바를 뛰어 종잣돈을 모으고, 완료된 퀘스트 보상을 챙겨보세요! (1일 1회)',
+      step: '🎓 STEP 3 / 4 · 동네 알바로 종잣돈 모으기 (보상 +10,000원)',
+      desc: '[🏘️ 동네생활]에서 알바를 1회 뛰어 초기 자본을 불려보세요! 체력이 부족하면 [🌙 다음 날]을 눌러 휴식!',
       targetView: 'life',
       btnLabel: '동네생활',
     },
     4: {
-      step: '🎓 STEP 4 / 4 · 꿀매물 vs 사기 & 연대기',
-      desc: '[🔥 꿀매물]을 네고로 깎아 사고, 사기 의심 매물은 직거래/안전결제로 피하세요! [💬 채팅]에서 공식 연대기와 과거 대화도 볼 수 있습니다.',
-      targetView: 'chat',
-      btnLabel: '채팅 보기',
+      step: '🎓 STEP 4 / 4 · 능력치 투자 & 졸업 (보상 +20,000원)',
+      desc: '[👤 나의 동근]에서 [시세 공부(안목)] 등 능력치 훈련을 1회 완료하면 졸업 축하금 +20,000원을 드립니다!',
+      targetView: 'my',
+      btnLabel: '나의 동근',
     },
   };
 
-  const cur = steps[state.day];
-  if (!cur) {
-    banner.classList.add('hidden');
-    return;
-  }
-
+  const cur = steps[step];
   banner.classList.remove('hidden');
   document.getElementById('tut-step-label').textContent = cur.step;
   document.getElementById('tut-desc-text').textContent = cur.desc;
@@ -3114,6 +3175,27 @@ function renderTutorialBanner() {
   goBtn.textContent = cur.btnLabel;
   goBtn.classList.toggle('hidden', activeView === cur.targetView);
   goBtn.onclick = () => switchView(cur.targetView);
+
+  // 현재 단계에 맞는 하단 탭 또는 화면 내 버튼에 반짝이는 펄스 하이라이트!
+  if (state.energy === 0) {
+    const nextBtn = document.getElementById('btn-next-day');
+    if (nextBtn) nextBtn.classList.add('tut-highlight');
+  } else if (activeView !== cur.targetView) {
+    const tabBtn = document.querySelector(`.bnav-btn[data-view="${cur.targetView}"]`);
+    if (tabBtn) tabBtn.classList.add('tut-highlight');
+  } else if (step === 1) {
+    const firstChatBtn = document.querySelector('#market-list .item-card .btn-primary');
+    if (firstChatBtn) firstChatBtn.classList.add('tut-highlight');
+  } else if (step === 2) {
+    const firstSellBtn = document.querySelector('#inventory-list .item-card .btn-primary');
+    if (firstSellBtn) firstSellBtn.classList.add('tut-highlight');
+  } else if (step === 3) {
+    const firstAlbaBtn = document.querySelector('#alba-list .contact-card .btn-primary:not(:disabled)');
+    if (firstAlbaBtn) firstAlbaBtn.classList.add('tut-highlight');
+  } else if (step === 4) {
+    const eyeTrainBtn = document.querySelector('[data-train="eye"]');
+    if (eyeTrainBtn) eyeTrainBtn.classList.add('tut-highlight');
+  }
 }
 
 // 📈 실시간 자산 추이 스파크라인 SVG 렌더링 (나의 동근 탭)
@@ -3288,6 +3370,7 @@ function switchView(viewName) {
   if (viewName === 'chat' && state) {
     document.getElementById('badge-chat').classList.add('hidden');
   }
+  renderTutorialBanner();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -3606,6 +3689,14 @@ function init() {
     }
   }
   renderSaveSlots();
+
+  document.querySelectorAll('.diff-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.diff-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedDifficulty = btn.dataset.diff || 'normal';
+    });
+  });
 
   document.querySelectorAll('.dur-btn').forEach((btn) => {
     btn.addEventListener('click', () => {

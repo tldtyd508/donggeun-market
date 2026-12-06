@@ -1,5 +1,48 @@
 // 동근마켓: 100원에서 어디까지? — 단계 진화형 동근 경영·미연시 채팅 시뮬레이션 데이터
 
+// 🎯 난이도 프리셋 (초보자 / 보통 / 헬)
+const DIFFICULTIES = {
+  easy: {
+    id: 'easy',
+    label: '🌱 초보자',
+    sub: '체력 3 · 시세 바로 공개',
+    startEnergy: 3,
+    startEye: 3,
+    scamMult: 0.45,
+    snipeChance: 0.04,
+    affinityBonus: 10,
+    tempGainMult: 1.5,
+    tempLossMult: 0.65,
+    vehicleCostMult: 0.85,
+  },
+  normal: {
+    id: 'normal',
+    label: '🔥 보통',
+    sub: '체력 2 · 정석 밸런스',
+    startEnergy: 2,
+    startEye: 1,
+    scamMult: 1.0,
+    snipeChance: 0.1,
+    affinityBonus: 0,
+    tempGainMult: 1.0,
+    tempLossMult: 1.0,
+    vehicleCostMult: 1.0,
+  },
+  hell: {
+    id: 'hell',
+    label: '💀 헬',
+    sub: '체력 2 · 사기·빌런 폭증',
+    startEnergy: 2,
+    startEye: 1,
+    scamMult: 1.65,
+    snipeChance: 0.22,
+    affinityBonus: -10,
+    tempGainMult: 0.75,
+    tempLossMult: 1.5,
+    vehicleCostMult: 1.4,
+  },
+};
+
 const DURATION_OPTIONS = [
   { id: '1m', label: '1개월', turns: 30, desc: '30턴 · 가볍게 한 판' },
   { id: '3m', label: '3개월', turns: 90, desc: '90턴 · 한 계절 풀코스' },

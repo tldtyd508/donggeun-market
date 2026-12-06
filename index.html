@@ -17,7 +17,7 @@
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
-  <link rel="stylesheet" href="styles.css?v=16" />
+  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
   <!-- 시작 화면 (로비 / 멀티 슬롯) -->
@@ -38,6 +38,21 @@
       <div class="start-options">
         <div class="start-pick-label">💾 저장 슬롯 선택 (최대 3개 동시 진행)</div>
         <div id="save-slots-list" class="save-slots-list"></div>
+      </div>
+
+      <div class="start-options">
+        <div class="start-pick-label">🎯 난이도 선택</div>
+        <div class="diff-picks">
+          <button class="diff-btn" data-diff="easy">
+            <strong>🌱 초보자</strong><span>체력 3 · 시세 공개</span>
+          </button>
+          <button class="diff-btn active" data-diff="normal">
+            <strong>🔥 보통</strong><span>체력 2 · 정석</span>
+          </button>
+          <button class="diff-btn" data-diff="hell">
+            <strong>💀 헬</strong><span>사기·빌런 폭증</span>
+          </button>
+        </div>
       </div>
 
       <div class="start-options">
@@ -190,6 +205,7 @@
               <div class="profile-badges">
                 <span id="hud-phase" class="phase-badge">1단계 · 맨손 물물교환기</span>
                 <span id="hud-job" class="job-badge">🏢 직장인</span>
+                <span id="hud-diff" class="diff-badge">🔥 보통</span>
               </div>
               <div class="profile-sub" id="my-date-label">1년차 🌸봄 · 관악구 신림동</div>
             </div>
@@ -387,7 +403,7 @@
   <div id="toast-container" class="toast-container"></div>
   <div id="fx-banner" class="fx-banner hidden"></div>
 
-  <script src="data.js?v=16"></script>
-  <script src="game.js?v=16"></script>
+  <script src="data.js?v=17"></script>
+  <script src="game.js?v=17"></script>
 </body>
 </html>
