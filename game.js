@@ -3148,35 +3148,49 @@ function renderTutorialBanner() {
 
   const steps = {
     1: {
-      step: '🎓 STEP 1 / 4 · 첫 채팅 & 물물교환 (보상 +5,000원)',
-      desc: '홈의 [🎓 첫 거래 추천] 매물을 눌러 인사한 뒤, 하단 [🔄 교환]으로 빨간 클립을 첫 업그레이드해 보세요!',
+      pill: '🎓 튜토리얼 STEP 1 / 4',
+      title: '첫 채팅 & 물물교환으로 업그레이드!',
+      desc: '홈 맨 위 [🎓 첫 거래 추천] 매물을 눌러 인사한 뒤, 아래 [🔄 교환 (100%)] 또는 구매로 첫 거래를 완료해 보세요!',
+      reward: '🎁 완료 보상: +5,000원',
       targetView: 'home',
-      btnLabel: '홈 보기',
+      btnLabel: '👉 홈으로 이동',
     },
     2: {
-      step: '🎓 STEP 2 / 4 · 내 창고에서 첫 판매 (보상 +10,000원)',
-      desc: '[📦 내 창고]에서 물건을 팔아보세요! 사진 스타일·희망가·가격제안 옵션을 직접 설정할 수 있습니다.',
+      pill: '🎓 튜토리얼 STEP 2 / 4',
+      title: '내 창고에서 첫 판매글 올리기!',
+      desc: '[📦 내 창고]에서 방금 얻은 물건을 팔아보세요! 사진 스타일·희망 판매가·가격 제안 옵션을 직접 정할 수 있습니다.',
+      reward: '🎁 완료 보상: +10,000원 & 글빨 +1',
       targetView: 'inventory',
-      btnLabel: '창고 가기',
+      btnLabel: '👉 내 창고 가기',
     },
     3: {
-      step: '🎓 STEP 3 / 4 · 동네 알바로 종잣돈 모으기 (보상 +10,000원)',
-      desc: '[🏘️ 동네생활]에서 알바를 1회 뛰어 초기 자본을 불려보세요! 체력이 부족하면 [🌙 다음 날]을 눌러 휴식!',
+      pill: '🎓 튜토리얼 STEP 3 / 4',
+      title: '동네 알바로 종잣돈 모으기!',
+      desc: '[🏘️ 동네생활]에서 알바를 1회 뛰어 초기 자본을 불려보세요! 체력이 부족하면 상단 [🌙 다음 날]을 눌러 휴식하세요.',
+      reward: '🎁 완료 보상: +10,000원 & 안목 +1',
       targetView: 'life',
-      btnLabel: '동네생활',
+      btnLabel: '👉 동네생활 가기',
     },
     4: {
-      step: '🎓 STEP 4 / 4 · 능력치 투자 & 졸업 (보상 +20,000원)',
-      desc: '[👤 나의 동근]에서 [시세 공부(안목)] 등 능력치 훈련을 1회 완료하면 졸업 축하금 +20,000원을 드립니다!',
+      pill: '🎓 튜토리얼 STEP 4 / 4 (마지막!)',
+      title: '능력치 투자하고 온보딩 졸업하기!',
+      desc: '[👤 나의 동근]에서 [시세 공부(안목)] 등 능력치 훈련을 1회 완료하면 졸업 축하금을 받고 자유롭게 시작합니다!',
+      reward: '🎁 졸업 보상: +20,000원',
       targetView: 'my',
-      btnLabel: '나의 동근',
+      btnLabel: '👉 나의 동근 가기',
     },
   };
 
   const cur = steps[step];
   banner.classList.remove('hidden');
-  document.getElementById('tut-step-label').textContent = cur.step;
+  document.getElementById('tut-step-label').textContent = cur.pill;
+  document.getElementById('tut-title-text').textContent = cur.title;
   document.getElementById('tut-desc-text').textContent = cur.desc;
+  document.getElementById('tut-reward-text').textContent = cur.reward;
+  document.getElementById('tut-dots').innerHTML = [1, 2, 3, 4]
+    .map((n) => `<div class="tut-dot-bar ${n < step ? 'done' : n === step ? 'active' : ''}"></div>`)
+    .join('');
+
   const goBtn = document.getElementById('btn-tut-go');
   goBtn.textContent = cur.btnLabel;
   goBtn.classList.toggle('hidden', activeView === cur.targetView);

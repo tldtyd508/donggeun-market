@@ -17,7 +17,7 @@
   <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css" />
-  <link rel="stylesheet" href="styles.css?v=17" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
   <!-- 시작 화면 (로비 / 멀티 슬롯) -->
@@ -129,15 +129,18 @@
 
     <!-- 메인 뷰 영역 (5개 탭 중 1개만 표시) -->
     <main class="app-body">
-      <!-- 🎓 초반 1~4턴 튜토리얼 가이드 배너 -->
+      <!-- 🎓 초반 온보딩 튜토리얼 미션 카드 -->
       <div id="tutorial-banner" class="tutorial-banner hidden">
-        <div class="tut-body">
-          <div class="tut-step" id="tut-step-label">🎓 STEP 1 / 4 · 첫 거래 & 물물교환</div>
-          <div class="tut-desc" id="tut-desc-text">홈에서 매물을 눌러 채팅을 걸고, 추천 문구로 호감도를 올리거나 물물교환을 시도해 보세요!</div>
+        <div class="tut-top-row">
+          <span class="tut-pill" id="tut-step-label">🎓 튜토리얼 STEP 1 / 4</span>
+          <button id="btn-tut-skip" class="tut-skip-btn" title="튜토리얼 건너뛰기">건너뛰기 ✕</button>
         </div>
-        <div class="tut-actions">
-          <button id="btn-tut-go" class="btn btn-primary btn-xs">이동</button>
-          <button id="btn-tut-skip" class="icon-btn tut-close" title="튜토리얼 닫기">✕</button>
+        <div class="tut-progress-dots" id="tut-dots"></div>
+        <div class="tut-title" id="tut-title-text">첫 채팅 & 물물교환 도전!</div>
+        <div class="tut-desc" id="tut-desc-text">홈에서 매물을 눌러 채팅을 걸고, 물물교환을 시도해 보세요!</div>
+        <div class="tut-footer">
+          <span class="tut-reward" id="tut-reward-text">🎁 완료 보상: +5,000원</span>
+          <button id="btn-tut-go" class="btn btn-primary btn-sm">👉 바로 이동</button>
         </div>
       </div>
 
@@ -403,7 +406,7 @@
   <div id="toast-container" class="toast-container"></div>
   <div id="fx-banner" class="fx-banner hidden"></div>
 
-  <script src="data.js?v=18"></script>
-  <script src="game.js?v=18"></script>
+  <script src="data.js?v=19"></script>
+  <script src="game.js?v=19"></script>
 </body>
 </html>
