@@ -523,7 +523,7 @@ function generateListings() {
     });
   }
 
-  // 🎓 Turn 1 튜토리얼 전용: 다정한 동네 이웃의 첫 교환 친화 매물 1개 보장!
+  // 🎓 Turn 1 튜토리얼 전용: 다정한 동네 이웃의 첫 거래 매물 1개 보장 (현금 1,000원도 구매 가능 + 클립 교환 100%!)
   if (state.day === 1 && listings.length > 0) {
     const tutItem = ITEMS_DB.find((x) => x.id === 'cable') || ITEMS_DB[2];
     const friendlyPersona = PERSONAS.find((p) => p.id === 'friendly') || PERSONAS[3];
@@ -536,13 +536,14 @@ function generateListings() {
       cat: tutItem.cat,
       isPart: false,
       isFlashDeal: true,
+      isTutorialItem: true,
       baseValue: tutItem.baseValue,
       realValue: 3200,
-      askPrice: 2000,
+      askPrice: 800,
       trait: {
         id: 'urgent_gem',
         label: '🎓 첫 거래 추천',
-        clue: '새로 산 충전기 남아서 저렴하게 올려요~ 물물교환도 환영해요^^',
+        clue: '새로 산 충전기 남아서 싸게 올려요~ 100원 클립 물물교환도 100% 환영해요^^',
         scamType: null,
         needsAppraisal: false,
       },
@@ -673,6 +674,9 @@ function getCoachTip() {
 }
 
 function calcBarterOffer(myItem, listing, targetPrice) {
+  if (listing && listing.isTutorialItem) {
+    return { cashAdd: 0, offeredPower: getItemCurrentValue(myItem), chance: 1.0 };
+  }
   const myVal = getItemCurrentValue(myItem);
   let cashAdd = 0;
   if (myVal < targetPrice && state.cash > 0) {
@@ -791,6 +795,7 @@ function openBuyChat(listingUid) {
     currentPrice: listing.askPrice,
     tradeMethod: defaultMethod, // 'direct' | 'parcel' | 'safe' | 'online'
     selectedBarterUid: state.inventory.length > 0 ? state.inventory[0].uid : null,
+    showBarterDrawer: state.cash < listing.askPrice && state.inventory.length > 0,
     barterTriedUids: [],
     affinity: startAffinity,
     chatExchanges: 0,
@@ -998,10 +1003,11 @@ function renderChatModal() {
         )
         .join('');
       const extraCashText = cashAdd > 0 ? `+${formatWon(cashAdd)} ` : '';
+      const isTutBarter = state.tutStep === 1 && activeChat.listing.isTutorialItem && !alreadyTried;
       barterHtml = `
         <div class="barter-select-row">
           <select id="barter-item-select" class="barter-select">${opts}</select>
-          <button class="btn btn-outline btn-sm" id="btn-propose-barter" ${alreadyTried ? 'disabled' : ''}>
+          <button class="btn ${isTutBarter ? 'btn-primary tut-highlight' : 'btn-outline'} btn-sm" id="btn-propose-barter" ${alreadyTried ? 'disabled' : ''}>
             ${alreadyTried ? '거절됨' : `🔄 교환 ${extraCashText}(${pct}%)`}
           </button>
         </div>
